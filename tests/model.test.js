@@ -237,3 +237,22 @@ test('Add Page inserts a ContentPage and shows it in one edit', () => {
   assert.strictEqual(w.attrs.SelectedIndex, '1');
   assert.deepStrictEqual(w.children.map((c) => c.attrs.Header), ['Tab 1', 'Tab 2']);
 });
+
+test('TopBarBackground writes the DrawerPage top bar resource, not a control attribute', () => {
+  const { out, re } = run({ type: 'setProps', paths: [''], changes: { TopBarBackground: '#FF112233' } }, PAGES_DOC);
+  assert.ok(out.includes('<DrawerPage.Resources>'));
+  assert.ok(out.includes('<SolidColorBrush xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Key="NavigationControlNavBarBackground" Color="#FF112233" />'));
+  assert.ok(!out.includes('TopBarBackground='), out);
+  assert.strictEqual(M.toWebviewTree(re.root).attrs.TopBarBackground, '#FF112233');
+});
+
+test('TopBarBackground updates and removes an existing local resource', () => {
+  const first = run({ type: 'setProps', paths: [''], changes: { TopBarBackground: '#FF112233' } }, PAGES_DOC).out;
+  const second = run({ type: 'setProps', paths: [''], changes: { TopBarBackground: 'White' } }, first).out;
+  assert.ok(!second.includes('#FF112233'));
+  assert.ok(second.includes('Color="White"'));
+  assert.strictEqual((second.match(/x:Key="NavigationControlNavBarBackground"/g) || []).length, 1);
+  const cleared = run({ type: 'setProps', paths: [''], changes: { TopBarBackground: null } }, second).out;
+  assert.ok(!cleared.includes('NavigationControlNavBarBackground'), cleared);
+  assert.strictEqual(M.toWebviewTree(parseAxaml(cleared).root).attrs.TopBarBackground, undefined);
+});

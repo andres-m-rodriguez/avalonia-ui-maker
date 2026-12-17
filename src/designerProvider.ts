@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { ensureFolder, folderNamespace, folderProblem, projectFolders } from './folders';
+import { listSystemFonts } from './systemFonts';
 import { buildWebviewCatalog, controlDef, eventsFor } from './axaml/catalog';
 import { makeReactive } from './axaml/reactive';
 import { addAvaloniaPropertyMember, addCommandMember, findClassBody, maskCSharp, relayCommandSource, removeMemberFromCode, renameInBindings, renameMemberInCode, unusedMembers } from './axaml/codeBehind';
@@ -14,13 +16,13 @@ import { classifyAxaml, findProjectFor, listFiles, readProject } from './project
 import { windowsAccent } from './accent';
 import { setStateStyle } from './axaml/states';
 import { readSizeRules, setSizeProps } from './axaml/responsive';
-import { RESOURCE_KINDS, ResourceSpec, addResourceToApp, addResourceToElement, editStyleRule, removeResource, removeStyleClass, removeStyleRule, setBareLook, styleSelector, validateSpec } from './axaml/resources';
+import { RESOURCE_KINDS, ResourceSpec, addResourceToApp, addResourceToElement, editStyleRule, setManySetters, removeResource, removeStyleClass, removeStyleRule, setBareLook, setListItemsBare, styleSelector, validateSpec } from './axaml/resources';
 import { FONT_VALUE, fontFamilyName } from './axaml/fontFile';
-import { setBrushTone, setRuleAnimation, setRuleTransitions, readRuleMotion } from './axaml/classStudio';
+import { setBrushTone, setRuleAnimation, setRuleTransitions, setClassTransitions, readRuleMotion } from './axaml/classStudio';
 import { CONTROL_BASES, controlClassSource, validateClassName } from './axaml/controlClass';
 import { FORM_KINDS, FormField, FormKind, ModelInfo, compatibleKinds, findModels, humanize } from './axaml/formGen';
 import { VIEW_KINDS, namespaceOfView, rootNamespace } from './dotnetTools';
-import { ControlProp, ControlSpec, PROP_TYPES, specProblem, validIdentifier } from './axaml/controlGen';
+import { ControlProp, ControlSpec, PROP_TYPES, modelCs, specProblem, validIdentifier } from './axaml/controlGen';
 import { ProjectControl, controlFromXClass, findCustomControls, mergeProjectControls, nsPrefixFor, readControlProperties } from './axaml/projectControls';
 import { bindToRootName, exposeAttribute } from './axaml/rootBinding';
 import { addComponentState, componentInfo, componentStates, createComponentClass, ensureComponentPrefix, isComponentText, recordState, removeComponentState, removeStateRules } from './axaml/component';
@@ -136,6 +138,21 @@ interface OpsMessage {
 }
 
 
+/** The namespace of the class declared with this name anywhere in the document's project (any folder), or undefined. */
+function classNamespaceInProject(document: vscode.TextDocument, short: string): string | undefined {
+  const csproj = findProjectFor(document.uri.fsPath);
+  const dir = csproj ? path.dirname(csproj) : path.dirname(document.uri.fsPath);
+  const decl = new RegExp('\\b(?:class|record|struct)\\s+' + short + '\\b');
+  const open = new Map<string, string>();
+  for (const d of vscode.workspace.textDocuments) if (d.fileName.endsWith('.cs')) open.set(path.normalize(d.fileName).toLowerCase(), d.getText());
+  for (const f of listFiles(dir, (n) => /\.cs$/i.test(n), 8)) {
+    let text = open.get(path.normalize(f).toLowerCase());
+    if (text === undefined) { try { text = fs.readFileSync(f, 'utf8'); } catch { continue; } }
+    if (decl.test(maskCSharp(text))) return namespaceOf(text);
+  }
+  return undefined;
+}
+
 export class DesignerProvider implements vscode.CustomTextEditorProvider {
   /** Last designer that had focus, so commands from the title bar know which document to use. */
   static lastActive: vscode.Uri | undefined;
@@ -212,11 +229,23 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
         void panel.webview.postMessage({ type: 'projectFonts', items: fonts });
       }
     };
+    // the fonts installed on this computer, for the font menus: read once, in the background
+    const sendSystemFonts = () => { void listSystemFonts().then((items) => { if (items.length) void panel.webview.postMessage({ type: 'systemFonts', items }); }); };
+    sendSystemFonts();
+    const sendFolders = () => {
+      const cp = findProjectFor(document.uri.fsPath);
+      const dir = cp ? path.dirname(cp) : undefined;
+      void panel.webview.postMessage({ type: 'projectFolders', items: dir ? projectFolders(dir) : [''], root: dir ? rootNamespace(readProject(cp!) ?? ({ name: path.basename(cp!, '.csproj'), csproj: cp! } as never)) : '' });
+    };
+    sendFolders();
+    const sendClasses = () => { void panel.webview.postMessage({ type: 'projectClasses', items: this.projectClassList(document) }); };
+    sendClasses();
     let lastPagesKey = '';
     const sendPages = (force: boolean) => {
       if (tpl) return;
       const items = this.listPages(document);
-      const msg = { type: 'pages', current: document.uri.fsPath, items };
+      const csproj = findProjectFor(document.uri.fsPath);
+      const msg = { type: 'pages', current: document.uri.fsPath, items, project: csproj ? path.basename(csproj, '.csproj') : '' };
       const key = JSON.stringify(msg);
       if (!force && key === lastPagesKey) return;
       lastPagesKey = key;
@@ -253,6 +282,7 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
       // a component's states live in its code-behind
       if (!tpl && d.fileName.toLowerCase() === (document.uri.fsPath + '.cs').toLowerCase() && isComponentText(document.getText())) push();
       if (d.fileName.endsWith('.cs')) {
+        sendClasses();
         sendBindables(false);
         // a changed item class can make an open template out of date
         if (tpl) push();
@@ -295,6 +325,11 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
           case 'createControl':
             await this.createControl(document, msg);
             break;
+          case 'createModelClass':
+            await this.addModelClass(document, msg);
+            sendFolders();
+            sendClasses();
+            break;
           case 'createComponent':
             await vscode.commands.executeCommand('avaloniamaker.createComponent', document.uri);
             break;
@@ -326,6 +361,9 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
             await panel.webview.postMessage({ type: 'icons', items: this.icons() });
             break;
           case 'ready':
+            sendSystemFonts();
+            sendFolders();
+            sendClasses();
             await panel.webview.postMessage({
               type: 'init',
               catalog: buildWebviewCatalog(),
@@ -458,6 +496,12 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
           case 'wireEvent':
             await this.wireEvent(document, msg.path, msg.event, msg.handler);
             break;
+          case 'openClassFile': {
+            const cp = findProjectFor(document.uri.fsPath);
+            const target = cp ? path.join(path.dirname(cp), ...String(msg.file ?? '').split('/')) : '';
+            if (cp && /\.cs$/i.test(target) && !path.relative(path.dirname(cp), target).startsWith('..') && fs.existsSync(target)) await vscode.window.showTextDocument(vscode.Uri.file(target), { viewColumn: vscode.ViewColumn.Beside, preview: false });
+            break;
+          }
           case 'openCode':
             await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preview: false });
             break;
@@ -891,7 +935,12 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
       const found = this.formModels(document).find((m) => m.name === short);
       if (found) t = { ns: found.ns, members: this.bindInfoFor(document, short, 'x:DataType').members };
     }
-    if (!t) return { nsChanges: {}, error: 'Could not find the class ' + short + ' in the project.' };
+    if (!t) {
+      // a class with no property a form can edit yet, or one the page does not reference: look at every declaration
+      const ns = classNamespaceInProject(document, short);
+      if (ns !== undefined) t = { ns, members: this.bindInfoFor(document, short, 'x:DataType').members };
+    }
+    if (!t) return { nsChanges: {}, error: 'Could not find the class ' + short + ' in the project (looked in every folder). Create it from Code-behind, Create class.' };
     if (!t.ns) return { nsChanges: {}, error: short + ' is in the global namespace, so x:DataType cannot be written for it.' };
     const r = nsPrefixFor(root, t.ns);
     return { dataType: r.prefix + ':' + short, nsChanges: r.changes, members: t.members };
@@ -1031,8 +1080,10 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
       this.toast(document, 'This control already has an ItemTemplate. Edit it in the AXAML source.');
       return;
     }
-    const short = shortTypeName(itemType);
-    const res = this.resolveItemDataType(document, root, itemType);
+    // no item type: a blank item to design before there is any data class. Plain text, so it builds with compiled bindings.
+    const blank = !itemType;
+    const short = blank ? 'the items' : shortTypeName(itemType);
+    const res = blank ? { dataType: undefined, nsChanges: {} as Record<string, string>, members: undefined, error: undefined } : this.resolveItemDataType(document, root, itemType);
     if (res.error) {
       this.toast(document, res.error);
       return;
@@ -1040,7 +1091,9 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
     const dataType = res.dataType;
     const nsChanges = res.nsChanges;
     let content: string;
-    if (!res.members) {
+    if (blank) {
+      content = '<TextBlock Text="Item" />';
+    } else if (!res.members) {
       content = dataType ? '<TextBlock Text="{Binding .}" />' : '<TextBlock Text="{ReflectionBinding .}" />';
     } else {
       const strings = res.members.filter((m) => m.kind === 'string');
@@ -1064,7 +1117,7 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
     if (!target) return;
     const snippet = ctl ? [`<${target.name}.ItemTemplate>`, `    <DataTemplate${dataType ? ' x:DataType="' + dataType + '"' : ''}>`, `        ${content}`, '    </DataTemplate>', `</${target.name}.ItemTemplate>`].join('\n') : [`<${target.name}.ItemTemplate>`, `    <DataTemplate${dataType ? ' x:DataType="' + dataType + '"' : ''}>`, '        <StackPanel Spacing="4">', `            ${content}`, '        </StackPanel>', '    </DataTemplate>', `</${target.name}.ItemTemplate>`].join('\n');
     await this.applyEditsToDoc(document, insertChild(document.getText(), target, snippet, 0));
-    this.toast(document, 'Created an ItemTemplate for ' + short + '.');
+    this.toast(document, blank ? 'Created a blank ItemTemplate. Design the item, then bind its fields.' : 'Created an ItemTemplate for ' + short + '.');
   }
 
   // ------------------------------------------------------------------ messages
@@ -1416,11 +1469,13 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
       this.toast(document, 'This view has no x:Class code-behind (expected ' + path.basename(csUri.fsPath) + ').');
       return false;
     }
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || !validIdentifier(name)) {
       this.toast(document, '"' + name + '" is not a valid C# property name.');
       return false;
     }
-    if (!/^[A-Za-z_][\w.]*\??$/.test(valueType)) {
+    // a plain type, or a generic collection of one (ObservableCollection<NavItem>)
+    const collection = /^(?:[A-Za-z_][\w.]*\.)?(ObservableCollection|List|BindingList|AvaloniaList)<\s*[A-Za-z_][\w.]*\??\s*>$/.test(valueType);
+    if (!collection && !/^[A-Za-z_][\w.]*\??$/.test(valueType)) {
       this.toast(document, '"' + valueType + '" is not a type name this designer can write.');
       return false;
     }
@@ -1447,22 +1502,31 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
     const ind = /^[ \t]*/.exec(src.slice(ls))![0] + unit;
     // a non-nullable string or reference type needs an initializer, or the compiler warns (CS8618)
     // the initializer is written here so the INPC generator can move it onto the backing field
-    const init = valueType === 'string' ? ' = "";' : nullable && !valueType.endsWith('?') && !VALUE_TYPES.has(valueType) ? ' = default!;' : '';
-    const decl = `${ind}public ${valueType} ${name} { get; set; }${init}`;
+    // a collection is created once and only filled: a read-only property that starts empty, so a bound list is never null
+    const init = collection ? ' = new();' : valueType === 'string' ? ' = "";' : nullable && !valueType.endsWith('?') && !VALUE_TYPES.has(valueType) ? ' = default!;' : '';
+    const decl = `${ind}public ${valueType} ${name} { get; ${collection ? '' : 'set; '}}${init}`;
     // insert before the closing brace of the class, on its own line
     const closeLine = src.lastIndexOf('\n', body.close - 1) + 1;
     // a blank line separates the new property from the member above it, unless the class has just opened
     const before = src.slice(0, closeLine);
     const lead = /(\n[ \t]*\n|\{[ \t]*\r?\n)$/.test(before) || before.length === 0 ? '' : eol;
     const withProp = before + lead + decl + eol + eol + src.slice(closeLine);
-    const res = makeReactive(withProp, cls, name, { setDataContext: false, nullable, notify: true });
+    const res = collection ? { text: withProp, notes: [] as string[] } : makeReactive(withProp, cls, name, { setDataContext: false, nullable, notify: true });
     if (!res) {
       this.toast(document, 'Could not add ' + name + ' to ' + cls + '.');
       return false;
     }
     const we = new vscode.WorkspaceEdit();
     // the BCL types used by the property types offered here need their namespace (the project may not use implicit usings)
-    const text = SYSTEM_TYPES.has(valueType.replace(/\?$/, '')) ? ensureUsing(res.text, 'System') : res.text;
+    let text = SYSTEM_TYPES.has(valueType.replace(/\?$/, '')) ? ensureUsing(res.text, 'System') : res.text;
+    if (/^ObservableCollection</.test(valueType)) text = ensureUsing(text, 'System.Collections.ObjectModel');
+    else if (/^(List|BindingList)</.test(valueType)) text = ensureUsing(text, /^List</.test(valueType) ? 'System.Collections.Generic' : 'System.ComponentModel');
+    // a type that lives in another folder (and namespace) of the project: the code-behind needs its using
+    {
+      const inner = /<\s*([A-Za-z_][\w.]*)/.exec(valueType)?.[1] ?? valueType.replace(/\?$/, '');
+      const decl = classNamespaceInProject(document, shortTypeName(inner));
+      if (decl && decl !== namespaceOf(text)) text = ensureUsing(text, decl);
+    }
     we.replace(csUri, new vscode.Range(csDoc.positionAt(0), csDoc.positionAt(src.length)), text);
     await applyAndSave(we);
     this.refreshBindables(document);
@@ -1482,7 +1546,7 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
       this.toast(document, 'This view has no x:Class code-behind (expected ' + path.basename(csUri.fsPath) + ').');
       return false;
     }
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || !validIdentifier(name)) {
       this.toast(document, '"' + name + '" is not a valid C# name.');
       return false;
     }
@@ -1527,7 +1591,7 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
     }
     // "Save" and "SaveCommand" both give SaveCommand with a Save() method
     const base = name.replace(/Command$/, '');
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(base)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(base) || !validIdentifier(base)) {
       this.toast(document, '"' + name + '" is not a valid C# name for a command.');
       return false;
     }
@@ -1567,6 +1631,67 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
     return unusedMembers(src, className, document.getText(), names);
   }
 
+  /** The classes declared in the project's .cs files (any folder), with where they are, for the Code-behind list. */
+  projectClassList(document: vscode.TextDocument): { name: string; ns: string; folder: string; file: string; props: number }[] {
+    const csproj = findProjectFor(document.uri.fsPath);
+    if (!csproj) return [];
+    const dir = path.dirname(csproj);
+    const out: { name: string; ns: string; folder: string; file: string; props: number }[] = [];
+    for (const f of listFiles(dir, (n) => /\.cs$/i.test(n) && !/\.(axaml|designer|g|g\.i)\.cs$/i.test(n), 8).slice(0, 800)) {
+      let text: string;
+      try { if (fs.statSync(f).size > 400_000) continue; text = fs.readFileSync(f, 'utf8'); } catch { continue; }
+      const masked = maskCSharp(text);
+      const ns = namespaceOf(text);
+      const rel = path.relative(dir, f).split(path.sep).join('/');
+      const folder = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+      const re = /\bpublic\s+(?:sealed\s+|abstract\s+|partial\s+)*(?:class|record|struct)\s+([A-Za-z_]\w*)\b(?!\s*<)/g;
+      for (let m = re.exec(masked); m; m = re.exec(masked)) {
+        let props = 0;
+        try { props = publicProperties(text, m[1]).length; } catch { /* none */ }
+        out.push({ name: m[1], ns, folder, file: rel, props });
+      }
+    }
+    return out.sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));
+  }
+
+  /**
+   * Writes a plain model class (an item type, such as NavItem) in a folder of the project, in the namespace .NET gives
+   * that folder, with the properties asked for ("Title:string, Icon:string"). Refuses to overwrite a file or a class.
+   */
+  async addModelClass(document: vscode.TextDocument, msg: Record<string, unknown>): Promise<boolean> {
+    const name = String(msg.name ?? '').trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || !validIdentifier(name)) { this.toast(document, '"' + name + '" is not a valid C# class name.'); return false; }
+    const csproj = findProjectFor(document.uri.fsPath);
+    const proj = csproj ? readProject(csproj) : undefined;
+    if (!csproj || !proj) { this.toast(document, 'No project found for this view.'); return false; }
+    const folder = String(msg.folder ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const fp = folderProblem(folder);
+    if (fp) { this.toast(document, fp); return false; }
+    if (classNamespaceInProject(document, name) !== undefined) { this.toast(document, 'A class named ' + name + ' already exists in the project.'); return false; }
+    const types = PROP_TYPES as readonly string[];
+    const props: ControlProp[] = [];
+    const asked: Array<{ name: string; type?: string }> = Array.isArray(msg.props)
+      ? (msg.props as Array<Record<string, unknown>>).map((r) => ({ name: String(r.name ?? '').trim(), type: String(r.type ?? 'string') }))
+      : String(msg.props ?? '').split(',').map((part) => { const [n, t] = part.split(':').map((x) => x.trim()); return { name: n, type: t }; });
+    const seen = new Set<string>();
+    for (const { name: n, type: t } of asked) {
+      if (n && seen.has(n)) { this.toast(document, 'The property ' + n + ' is on the list twice.'); return false; }
+      seen.add(n);
+      if (!n) continue;
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n) || !validIdentifier(n)) { this.toast(document, '"' + n + '" is not a valid property name.'); return false; }
+      props.push({ name: n, type: t && types.includes(t) ? t : 'string' });
+    }
+    const dir = ensureFolder(path.dirname(csproj), folder);
+    if (!dir) { this.toast(document, 'That folder is not inside the project.'); return false; }
+    const file = path.join(dir, name + '.cs');
+    if (fs.existsSync(file)) { this.toast(document, name + '.cs already exists in ' + (folder || 'the project folder') + '.'); return false; }
+    const ns = folderNamespace(rootNamespace(proj), folder);
+    fs.writeFileSync(file, modelCs({ name, ns, model: { mode: 'new', name, ns, observable: msg.observable === true, props } }));
+    this.toast(document, 'Created ' + (folder ? folder + '/' : '') + name + '.cs (namespace ' + ns + ').');
+    this.refreshBindables(document);
+    return true;
+  }
+
   /**
    * Writes a new control class (a .cs file next to the project) that derives from an Avalonia control and raises
    * events for pointer input. Refuses to overwrite an existing file.
@@ -1580,11 +1705,15 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
     if (!(CONTROL_BASES as readonly string[]).includes(base)) { this.toast(document, '"' + base + '" is not a base this designer can write.'); return false; }
     const csproj = findProjectFor(document.uri.fsPath);
     if (!csproj) { this.toast(document, 'No project found for this view.'); return false; }
-    const file = path.join(path.dirname(csproj), name + '.cs');
-    if (fs.existsSync(file)) { this.toast(document, name + '.cs already exists in the project.'); return false; }
+    const folder = String(msg.folder ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    { const fp = folderProblem(folder); if (fp) { this.toast(document, fp); return false; } }
+    const targetDir = ensureFolder(path.dirname(csproj), folder);
+    if (!targetDir) { this.toast(document, 'That folder is not inside the project.'); return false; }
+    const file = path.join(targetDir, name + '.cs');
+    if (fs.existsSync(file)) { this.toast(document, name + '.cs already exists in ' + (folder || 'the project folder') + '.'); return false; }
     // the class joins the namespace of the view when it has one, otherwise the project's namespace
     const cbPath = this.codeBehindUri(document).fsPath;
-    const ns = fs.existsSync(cbPath) ? namespaceOf(fs.readFileSync(cbPath, 'utf8')) : path.basename(csproj, '.csproj');
+    const ns = folder ? folderNamespace((readProject(csproj)?.name ? rootNamespace(readProject(csproj)!) : path.basename(csproj, '.csproj')), folder) : fs.existsSync(cbPath) ? namespaceOf(fs.readFileSync(cbPath, 'utf8')) : path.basename(csproj, '.csproj');
     const nullable = readProject(csproj)?.nullable ?? true;
     fs.writeFileSync(file, controlClassSource(ns, name, base, events, nullable));
     this.toast(document, 'Created ' + name + '.cs (' + (events.length ? events.length + ' event' + (events.length === 1 ? '' : 's') : 'no events') + ').');
@@ -1636,9 +1765,12 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
     if (!fields.length) { this.toast(document, 'Pick at least one property for the form.'); return false; }
     const csproj = findProjectFor(document.uri.fsPath);
     const proj = csproj ? readProject(csproj) : undefined;
+    const folder = String(msg.folder ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    { const fp = folderProblem(folder); if (fp) { this.toast(document, fp); return false; } }
     const spec = {
       name: String(msg.name ?? '').trim(),
-      ns: namespaceOfView(document.uri.fsPath) ?? (proj ? rootNamespace(proj) : 'App'),
+      ns: folder ? folderNamespace(proj ? rootNamespace(proj) : 'App', folder) : namespaceOfView(document.uri.fsPath) ?? (proj ? rootNamespace(proj) : 'App'),
+      folder,
       model: { name: found.name, ns: found.ns },
       title: String(msg.title ?? '').trim() || humanize(found.name),
       columns: msg.columns === 1 ? (1 as const) : (2 as const),
@@ -1653,10 +1785,15 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
   async createControl(document: vscode.TextDocument, msg: Record<string, unknown>): Promise<boolean> {
     const csproj = findProjectFor(document.uri.fsPath);
     const proj = csproj ? readProject(csproj) : undefined;
-    const ns = namespaceOfView(document.uri.fsPath) ?? (proj ? rootNamespace(proj) : 'App');
+    const clean = (v: unknown) => String(v ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const folder = clean(msg.folder);
     const asked = (msg.model ?? {}) as Record<string, unknown>;
+    const modelFolder = asked.folder !== undefined ? clean(asked.folder) : folder;
+    for (const f of [folder, modelFolder]) { const fp = folderProblem(f); if (fp) { this.toast(document, fp); return false; } }
+    const rootNs = proj ? rootNamespace(proj) : 'App';
+    const ns = folder ? folderNamespace(rootNs, folder) : namespaceOfView(document.uri.fsPath) ?? rootNs;
     const mode = asked.mode === 'existing' ? 'existing' : asked.mode === 'none' ? 'none' : 'new';
-    const spec: ControlSpec = { name: String(msg.name ?? '').trim(), ns, model: { mode, name: '', ns, observable: asked.observable !== false, props: [] } };
+    const spec: ControlSpec = { name: String(msg.name ?? '').trim(), ns, folder, modelFolder, model: { mode, name: '', ns: mode === 'new' && modelFolder !== folder ? folderNamespace(rootNs, modelFolder) : ns, observable: asked.observable !== false, props: [] } };
     if (mode === 'new') {
       spec.model.name = String(asked.name ?? '').trim();
       const types = PROP_TYPES as readonly string[];
@@ -1701,6 +1838,10 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
     }
     return this.iconCache;
   }
+  /**
+   * editStyle with several setters at once (Paste of a state's properties): one edit to the file. Setters of the
+   * same property are replaced, the rule's other setters are kept.
+   */
   async editStyle(document: vscode.TextDocument, msg: Record<string, unknown>): Promise<boolean> {
     const csproj = findProjectFor(document.uri.fsPath);
     if (!csproj) return false;
@@ -1713,14 +1854,18 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
     const selector = String(msg.selector ?? '');
     // a component's state rule names the component with its prefix, which must be declared
     const text = ensureComponentPrefix(original, selector);
-    const res = msg.bare !== undefined
+    const res = msg.itemsBare !== undefined
+      ? setListItemsBare(text, selector, !!msg.itemsBare)
+      : msg.bare !== undefined
       ? setBareLook(text, selector, !!msg.bare)
       : Array.isArray(msg.transitions)
-      ? setRuleTransitions(text, selector, (msg.transitions as Record<string, unknown>[]).map((r) => ({ property: String(r.property ?? ''), ms: Number(r.ms) || 200, easing: String(r.easing ?? 'CubicEaseOut') })))
+      ? setClassTransitions(text, selector, (msg.transitions as Record<string, unknown>[]).map((r) => ({ property: String(r.property ?? ''), ms: Number(r.ms) || 200, easing: String(r.easing ?? 'CubicEaseOut') })))
       : 'animation' in msg
       ? setRuleAnimation(text, selector, msg.animation ? { preset: String((msg.animation as Record<string, unknown>).preset ?? ''), ms: Number((msg.animation as Record<string, unknown>).ms) || 600, iter: Number((msg.animation as Record<string, unknown>).iter) } : null)
       : msg.remove
       ? removeStyleRule(text, selector)
+      : Array.isArray(msg.setters)
+      ? setManySetters(text, selector, msg.setters as Record<string, unknown>[])
       : editStyleRule(text, selector, String(msg.property ?? ''), msg.value === null ? '' : String(msg.value ?? ''));
     if (res.error !== undefined || res.text === undefined) { this.toast(document, res.error ?? 'Could not change the style.'); return false; }
     if (res.text === original) return true;
@@ -1856,6 +2001,18 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
    * (in the file that holds it, else App.axaml) and then removed from the control, so every control with the class
    * gets it. The two edits run one after the other, never interleaved.
    */
+  /** Where a control is after a Styles block was added before it: the same path, or one further when it shifted. */
+  private findMovedNode(root: AxamlNode, was: AxamlNode, wasPath: string): string | null {
+    const same = (n: AxamlNode | null) => !!n && n.name === was.name && (getAttr(n, 'Classes')?.value ?? '') === (getAttr(was, 'Classes')?.value ?? '');
+    const parts = pathFromString(wasPath);
+    if (same(nodeAtPath(root, parts))) return wasPath;
+    if (parts.length) {
+      const shifted = [parts[0] + 1, ...parts.slice(1)];
+      if (same(nodeAtPath(root, shifted))) return shifted.join('.');
+    }
+    return null;
+  }
+
   async moveToClass(document: vscode.TextDocument, msg: Record<string, unknown>): Promise<boolean> {
     const cls = String(msg.cls ?? '');
     const nodePath = String(msg.path ?? '');
@@ -1865,19 +2022,37 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
     const node = root ? nodeAtPath(root, pathFromString(nodePath)) : null;
     if (!node) { this.toast(document, 'That control is no longer in the file.'); return false; }
     const selector = localName(node.name) + '.' + cls;
-    const moved: string[] = [];
+    const values: Record<string, string> = {};
     for (const property of props) {
       const value = getAttr(node, property)?.value;
-      if (value === undefined || value === '') continue;
-      const rule = this.resourcesFor(document).find((r) => r.kind === 'style' && r.key === selector && r.source);
-      const ok = await this.editStyle(document, { source: rule?.source ?? 'App.axaml', selector, property, value });
+      if (value !== undefined && value !== '') values[property] = value;
+    }
+    const names = Object.keys(values);
+    if (!names.length) return false;
+    // the file the class editor writes to: a component's own class stays in the component, an app class in the file
+    // of its rules (App.axaml when it has none)
+    const given = typeof msg.source === 'string' && msg.source ? msg.source : '';
+    const rule = this.resourcesFor(document).find((r) => r.kind === 'style' && r.key === selector && r.source);
+    const source = given || rule?.source || 'App.axaml';
+    // off the control first: writing the style can add a Styles block to this same file, which moves the paths
+    const changes: Record<string, null> = {};
+    for (const p of names) changes[p] = null;
+    await this.applyOps(document, { type: 'ops', ops: [{ type: 'setProps', paths: [nodePath], changes }] } as unknown as OpsMessage);
+    const moved: string[] = [];
+    const failed: Record<string, string> = {};
+    for (const property of names) {
+      const ok = await this.editStyle(document, { source, selector, property, value: values[property] });
       if (ok) moved.push(property);
+      else failed[property] = values[property];
+    }
+    // a value the class could not take goes back on the control
+    if (Object.keys(failed).length) {
+      const root2 = parseAxaml(document.getText()).root;
+      const back = root2 ? this.findMovedNode(root2, node, nodePath) : null;
+      if (back) await this.applyOps(document, { type: 'ops', ops: [{ type: 'setProps', paths: [back], changes: failed }] } as unknown as OpsMessage);
     }
     if (!moved.length) return false;
-    const changes: Record<string, null> = {};
-    for (const p of moved) changes[p] = null;
-    await this.applyOps(document, { type: 'ops', ops: [{ type: 'setProps', paths: [nodePath], changes }] } as unknown as OpsMessage);
-    this.toast(document, 'Moved ' + moved.join(', ') + ' into ' + selector + '.');
+    this.toast(document, 'Moved ' + moved.join(', ') + ' into ' + selector + (source === 'App.axaml' ? '' : ' in ' + path.basename(source)) + '.');
     return true;
   }
 
@@ -2038,7 +2213,7 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
   async renameMember(document: vscode.TextDocument, from: string, to: string): Promise<boolean> {
     const info = this.bindables(document);
     if (!info || !info.ownClass) { this.toast(document, 'Only members of this view\'s own code-behind class can be renamed here.'); return false; }
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(to)) { this.toast(document, '"' + to + '" is not a valid C# name.'); return false; }
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(to) || !validIdentifier(to)) { this.toast(document, '"' + to + '" is not a valid C# name.'); return false; }
     const csUri = this.codeBehindUri(document);
     const csDoc = await vscode.workspace.openTextDocument(csUri);
     const src = csDoc.getText();
@@ -2104,7 +2279,7 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
     const base = (getAttr(node, 'Name') ?? getAttr(node, 'x:Name'))?.value ?? local;
     let handler = (requested && requested.trim()) || existingAttr || '';
     if (!handler) handler = uniqueMethodName(csText, `${base}_${eventName}`);
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(handler)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(handler) || !validIdentifier(handler)) {
       this.toast(document, `"${handler}" is not a valid C# method name.`);
       return;
     }
@@ -2287,12 +2462,13 @@ export class DesignerProvider implements vscode.CustomTextEditorProvider {
     const nonce = [...Array(24)].map(() => Math.floor(Math.random() * 36).toString(36)).join('');
     const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'designer.css'));
     const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'designer.js'));
+    const previews = webview.asWebviewUri(vscode.Uri.joinPath(media, 'toolPreviews.js'));
     return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data:; font-src ${webview.cspSource}; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="${css}"><title>Avalonia UI Maker</title></head>
-<body><script nonce="${nonce}" src="${js}"></script></body></html>`;
+<body><script nonce="${nonce}" src="${previews}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
   }
 }
 

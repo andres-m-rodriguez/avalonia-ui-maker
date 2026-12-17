@@ -4,7 +4,7 @@
  */
 import { AxamlNode, getAttr, localName, parseAxaml } from './parser';
 import { applyEdits, getText, indentUnit, insertChild, removeNode, setAttr, setText } from './edit';
-import { addResourceToApp, removeResource } from './resources';
+import { addResourceToApp, isBare, removeResource, templatePartsFor } from './resources';
 
 export interface TransitionRow { property: string; ms: number; easing: string }
 export interface AnimationInfo { preset: string; ms: number; iter: number }
@@ -206,3 +206,40 @@ export function readBrushTones(text: string, key: string): { light?: string; dar
   return out;
 }
 
+
+/**
+ * Writes the transitions of a class, and the same transitions on the template part the Fluent theme paints a state
+ * colour on (Button.primary /template/ ContentPresenter#PART_ContentPresenter): with the theme look kept, a hover
+ * Background is set on that part, so only a transition there eases it. A class with the look removed needs none.
+ */
+export function setClassTransitions(text: string, selector: string, rows: TransitionRow[]): { text?: string; error?: string } {
+  const base = setRuleTransitions(text, selector, rows);
+  if (base.error !== undefined || base.text === undefined) return base;
+  let out = base.text;
+  if (/[:\s]/.test(selector.trim()) || isBare(parseAxaml(out).root, selector.trim())) return { text: out };
+  // the parts, without the state, and the rows each part takes
+  const parts = new Map<string, TransitionRow[]>();
+  for (const st of ['pointerover', 'pressed', 'checked', 'selected']) {
+    for (const part of templatePartsFor(selector.trim() + ':' + st)) parts.set(part.replace(':' + st + ' /template/', ' /template/'), []);
+    for (const r of rows) {
+      for (const part of templatePartsFor(selector.trim() + ':' + st, r.property)) {
+        const list = parts.get(part.replace(':' + st + ' /template/', ' /template/'));
+        if (list && !list.some((x) => x.property === r.property)) list.push(r);
+      }
+    }
+  }
+  for (const [part, list] of parts) {
+    let root = parseAxaml(out).root;
+    if (!root) return { error: 'The file has AXAML errors.' };
+    if (!findStyles(root, part).length) {
+      if (!list.length) continue;
+      const anchor = findStyles(root, selector.trim())[0];
+      if (!anchor || !anchor.parent) continue;
+      out = applyEdits(out, insertChild(out, anchor.parent, '<Style Selector="' + xmlAttr(part) + '">\n</Style>'));
+      root = parseAxaml(out).root;
+    }
+    const r = setRuleTransitions(out, part, list);
+    if (r.text !== undefined) out = r.text;
+  }
+  return { text: out };
+}

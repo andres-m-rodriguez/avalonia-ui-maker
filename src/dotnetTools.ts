@@ -1,3 +1,4 @@
+import { ensureFolder, folderNamespace, folderProblem, projectFolders } from './folders';
 import { ChildProcess, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -412,23 +413,35 @@ export class DotnetTools {
     const fromProject = from ? findProjectFor(from.fsPath) : undefined;
     const p = (fromProject ? readProject(fromProject) : undefined) ?? (await this.project());
     if (!p) return undefined;
-    const dir = path.join(p.dir, 'Components');
+    // the folder of the component: Components by default, any folder of the project, or a new one
+    const known = projectFolders(p.dir);
+    const NEW = 'New folder...';
+    const choices = [...new Set(['Components', ...known.filter((f) => f !== '')])];
+    const pick = await vscode.window.showQuickPick([...choices.map((f) => ({ label: f })), { label: '(project folder)' }, { label: NEW }], { title: 'Folder for the component', placeHolder: 'Components' });
+    if (!pick) return undefined;
+    let folder = pick.label === '(project folder)' ? '' : pick.label;
+    if (pick.label === NEW) {
+      const typed = await vscode.window.showInputBox({ prompt: 'Folder, such as Components/Navigation', value: 'Components', validateInput: (v) => folderProblem(v.trim().replace(/\\/g, '/')) || undefined });
+      if (typed === undefined) return undefined;
+      folder = typed.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    }
+    const dir = ensureFolder(p.dir, folder);
+    if (!dir) { void vscode.window.showErrorMessage('That folder is not inside the project.'); return undefined; }
     const taken = (v: string) => fs.existsSync(path.join(dir, v + '.axaml')) || fs.existsSync(path.join(dir, v + '.axaml.cs'));
     let suggestion = 'MyComponent';
     for (let i = 2; taken(suggestion); i++) suggestion = 'MyComponent' + i;
     const name = await vscode.window.showInputBox({
       title: 'Create component (work in progress)',
-      prompt: 'Component name, such as SearchBar. It is written to Components/ and opens in the designer.',
+      prompt: 'Component name, such as SearchBar. It is written to the folder you picked and opens in the designer.',
       value: suggestion,
       validateInput: (v) => {
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v)) return 'Use a valid C# class name.';
-        if (taken(v)) return `Components/${v}.axaml already exists.`;
+        if (taken(v)) return `${v}.axaml already exists in ${folder || 'the project folder'}.`;
         return undefined;
       },
     });
     if (!name) return undefined;
-    const ns = rootNamespace(p) + '.Components';
-    fs.mkdirSync(dir, { recursive: true });
+    const ns = folderNamespace(rootNamespace(p), folder);
     const file = path.join(dir, name + '.axaml');
     fs.writeFileSync(file, componentAxaml(ns, name));
     fs.writeFileSync(file + '.cs', componentCs(ns, name));
@@ -441,7 +454,7 @@ export class DotnetTools {
   async createFormView(spec: FormSpec, from?: vscode.Uri): Promise<string | undefined> {
     const fromProject = from ? findProjectFor(from.fsPath) : undefined;
     const p = (fromProject ? readProject(fromProject) : undefined) ?? (await this.project());
-    const dir = from ? path.dirname(from.fsPath) : p?.dir;
+    const dir = spec.folder && p ? ensureFolder(p.dir, spec.folder) : from ? path.dirname(from.fsPath) : p?.dir;
     if (!dir) return undefined;
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(spec.name)) { void vscode.window.showErrorMessage(`"${spec.name}" is not a valid C# class name.`); return undefined; }
     const file = path.join(dir, spec.name + '.axaml');
@@ -457,12 +470,13 @@ export class DotnetTools {
   async createControlView(spec: ControlSpec, from?: vscode.Uri): Promise<string | undefined> {
     const fromProject = from ? findProjectFor(from.fsPath) : undefined;
     const p = (fromProject ? readProject(fromProject) : undefined) ?? (await this.project());
-    const dir = from ? path.dirname(from.fsPath) : p?.dir;
+    const dir = spec.folder && p ? ensureFolder(p.dir, spec.folder) : from ? path.dirname(from.fsPath) : p?.dir;
     if (!dir) return undefined;
     const problem = specProblem(spec);
     if (problem) { void vscode.window.showErrorMessage(problem); return undefined; }
     const file = path.join(dir, spec.name + '.axaml');
-    const modelFile = path.join(dir, spec.model.name + '.cs');
+    const modelDir = spec.modelFolder !== undefined && p ? ensureFolder(p.dir, spec.modelFolder) ?? dir : dir;
+    const modelFile = path.join(modelDir, spec.model.name + '.cs');
     if (fs.existsSync(file) || fs.existsSync(file + '.cs')) { void vscode.window.showErrorMessage(`${spec.name}.axaml already exists.`); return undefined; }
     if (spec.model.mode === 'new' && fs.existsSync(modelFile)) { void vscode.window.showErrorMessage(`${spec.model.name}.cs already exists.`); return undefined; }
     if (spec.model.mode === 'new') fs.writeFileSync(modelFile, modelCs(spec));

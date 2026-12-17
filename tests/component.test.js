@@ -343,3 +343,109 @@ test('the gallery offers Create component as work in progress', () => {
   card.click();
   eq(h.last('createComponent'), { type: 'createComponent' });
 });
+
+// ---------------------------------------------------------------- a new class scoped to the component
+
+/** Opens New styled class, picks the control and types the class name. */
+function newClass(h, type, name) {
+  h.$('#rail .rail-btn[data-side="resources"]').click();
+  [...h.$$('#side-res button')].find((b) => b.textContent === '+ Resource').click();
+  h.$$('.rd-kind').find((b) => b.dataset.kind === 'styleClass').click();
+  h.$('.new-class-dialog .nc-card[data-type="' + type + '"]').click();
+  const n = h.$('.new-class-dialog .nc-name');
+  n.value = name;
+  n.dispatchEvent(new h.window.Event('input'));
+}
+const addForeground = (h) => {
+  h.$('.class-dialog .class-add-open').click();
+  h.$('.add-prop-wrap .add-prop-item[data-prop="Foreground"]').click();
+};
+
+test('in a component a new class is only for it by default, saved in the component', () => {
+  const h = openComponent(searchBar());
+  newClass(h, 'Button', 'ghost');
+  const opts = h.$$('.new-class-dialog .nc-scope-opt');
+  eq(opts.map((b) => b.textContent), ['Only inside SearchBar', 'In the whole app']);
+  assert.strictEqual(h.$('.nc-scope-opt.on').dataset.scope, 'comp');
+  assert.match(h.$('.nc-scope-why').textContent, /Saved in SearchBar\.axaml/);
+  h.$('.new-class-dialog .nc-create').click();
+  assert.ok(h.$('.class-studio.in-comp'), 'the editor opens inside the component');
+  assert.match(h.$('.cs-saved').textContent, /Only inside SearchBar/);
+  addForeground(h);
+  eq(h.last('editStyle'), { type: 'editStyle', source: SOURCE, selector: 'Button.ghost', property: 'Foreground', value: '#FFFFFF' });
+  assert.strictEqual(h.all('addResource').length, 0, 'nothing goes to App.axaml');
+});
+
+test('In the whole app saves the class in App.axaml, even from a component', () => {
+  const h = openComponent(searchBar());
+  newClass(h, 'Button', 'ghost');
+  h.$('.nc-scope-opt[data-scope="app"]').click();
+  assert.match(h.$('.nc-scope-why').textContent, /Saved in App\.axaml/);
+  h.$('.new-class-dialog .nc-create').click();
+  assert.ok(!h.$('.class-studio.in-comp'));
+  addForeground(h);
+  eq(h.last('editStyle'), { type: 'editStyle', source: 'App.axaml', selector: 'Button.ghost', property: 'Foreground', value: '#FFFFFF' });
+});
+
+test('an app class and a component class of the same name are edited each in its own file', () => {
+  const h = openComponent(searchBar());
+  h.send({ type: 'resources', items: [
+    { key: 'Button.ghost', kind: 'style', value: '', source: 'App.axaml', setters: [{ property: 'Background', value: '#111111' }] },
+    { key: 'Button.ghost', kind: 'style', value: '', source: SOURCE, setters: [{ property: 'Background', value: '#222222' }] },
+  ] });
+  newClass(h, 'Button', 'ghost');
+  assert.match(h.$('.new-class-dialog').textContent, /Button\.ghost already exists/);
+  h.$('.new-class-dialog .nc-create').click();
+  assert.strictEqual(h.$('.class-dialog .style-set input').value, '#222222', 'the component\'s own');
+  h.$('.class-dialog .class-done').click();
+  newClass(h, 'Button', 'ghost');
+  h.$('.nc-scope-opt[data-scope="app"]').click();
+  h.$('.new-class-dialog .nc-create').click();
+  const input = h.$('.class-dialog .style-set input');
+  assert.strictEqual(input.value, '#111111', 'the app\'s');
+  input.value = '#333333';
+  input.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  eq(h.last('editStyle'), { type: 'editStyle', source: 'App.axaml', selector: 'Button.ghost', property: 'Background', value: '#333333' });
+});
+
+test('a class the component already has opens as the component\'s from its card in Properties', () => {
+  const h = openComponent(c.createComponentClass(searchBar(), '1.0').text);
+  h.d.setSelection(['1.0']);
+  const edit = h.$('.class-card[data-cls="input"] .class-edit');
+  assert.ok(edit, 'the TextBox shows its class card');
+  edit.click();
+  assert.ok(h.$('.class-studio.in-comp'));
+  assert.match(h.$('.cs-saved').textContent, /Only inside SearchBar/);
+});
+
+test('outside a component the new class dialog does not ask where', () => {
+  const h = boot();
+  h.doc('<Window><Button Content="Save"/></Window>');
+  newClass(h, 'Button', 'ghost');
+  assert.strictEqual(h.$('.nc-scope'), null);
+});
+
+test('a component class is quick edited in the component, from Properties', () => {
+  const h = openComponent(c.createComponentClass(searchBar(), '1.0').text);
+  h.send({ type: 'resources', items: [{ key: 'TextBox.input', kind: 'style', value: '', source: SOURCE, setters: [{ property: 'Padding', value: '4' }] }] });
+  h.d.setSelection(['1.0']);
+  const card = h.$('#props-body .qe-card[data-cls="input"]');
+  assert.match(card.textContent, /Only inside SearchBar/);
+  const inp = card.querySelector('.qe-row[data-prop="Padding"] .qe-input');
+  inp.value = '8';
+  inp.dispatchEvent(new h.window.Event('change'));
+  eq(h.last('editStyle'), { type: 'editStyle', source: SOURCE, selector: 'TextBox.input', property: 'Padding', value: '8' });
+});
+
+test('a Styles block added at the top of the file keeps the selection and the class editor on the same control', () => {
+  const h = boot();
+  const t1 = '<UserControl xmlns="https://github.com/avaloniaui"><StackPanel><TextBox Classes="input" Background="#FF0000"/></StackPanel></UserControl>';
+  h.doc(t1);
+  h.d.setSelection(['0.0']);
+  h.$('#props-body .qe-card[data-cls="input"] .class-edit').click();
+  assert.ok(h.$('.class-dialog .class-locals'), 'Background is set on the TextBox');
+  h.doc('<UserControl xmlns="https://github.com/avaloniaui"><UserControl.Styles><Style Selector="TextBox.input"/></UserControl.Styles><StackPanel><TextBox Classes="input"/></StackPanel></UserControl>');
+  eq(h.d.S.selection, ['1.0']);
+  assert.strictEqual(h.d.S.classDialog.path, '1.0');
+  assert.strictEqual(h.$('.class-dialog .class-locals'), null, 'the moved value is gone from the banner');
+});

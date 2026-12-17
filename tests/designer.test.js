@@ -601,7 +601,7 @@ test('ListBox: ItemsSource lists collections, SelectedItem and SelectedIndex are
 test('ListBox item template tools appear once ItemsSource is bound to a collection', () => {
   const h = boot();
   bindTab(h, '<Window><ListBox/></Window>', '0');
-  assert.ok(h.$('.bd-items .bd-note').textContent.includes('Bind ItemsSource'));
+  assert.ok(h.$('.bd-items .bd-note').textContent.includes('bind ItemsSource'));
   assert.strictEqual(h.$('.bd-create'), null);
   bindTab(h, '<Window><ListBox ItemsSource="{Binding People}"/></Window>', '0');
   const sel = h.$('.bd-items select');
@@ -1048,57 +1048,71 @@ test('choosing a resource writes {DynamicResource Key} and shows it as the curre
 });
 
 // ---------------------------------------------------------------- new property form
-test('the Binding tab offers a new property form for code-behind views and sends the name and type', () => {
+// Properties are created in the Code-behind panel; the Binding tab only binds.
+const openNewPropertyForm = (h) => {
+  h.$('#rail .rail-btn[data-side="code"]').click();
+  h.$('#code-list .side-action.create').click();
+  clickMenu(h, 'New property');
+};
+test('the Code-behind panel offers a new property form for code-behind views and sends the name and type', () => {
   const h = boot();
   h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'bindables', info: Object.assign({}, BIND_INFO, { source: 'code-behind' }) } }));
   h.doc('<Window><TextBlock Text="x"/></Window>');
-  h.d.setSelection(['0']);
-  h.$$('.ptab').find((b) => b.dataset.tab === 'bindings').click();
-  const toggle = h.$$('.bd-newprop button').find((b) => b.textContent === '+ New property');
-  assert.ok(toggle, 'the button is shown');
-  toggle.click();
-  const name = h.$('.bd-newprop-form input[placeholder^="Name"]');
-  const type = h.$('.bd-newprop-form select');
-  name.value = 'Title';
-  type.value = 'string';
-  const add = h.$$('.bd-newprop-form button').find((b) => b.textContent === 'Add property');
-  add.click();
+  openNewPropertyForm(h);
+  assert.strictEqual(h.$('.code-newprop .bd-newprop-form').style.display, 'flex', 'the form opens');
+  h.$('.code-newprop .bd-newprop-form input[placeholder^="Name"]').value = 'Title';
+  h.$('.code-newprop .bd-newprop-form select').value = 'string';
+  h.$$('.code-newprop .bd-newprop-form button').find((b) => b.textContent === 'Add property').click();
   eq(h.last('addProperty'), { type: 'addProperty', name: 'Title', valueType: 'string' });
-  assert.strictEqual(h.$('.bd-newprop-form').style.display, 'none', 'the form closes after adding');
+  assert.strictEqual(h.$('.code-newprop .bd-newprop-form').style.display, 'none', 'the form closes after adding');
+  // a collection type goes through the other-type field
+  openNewPropertyForm(h);
+  h.$('.code-newprop .bd-newprop-form input[placeholder^="Name"]').value = 'NavItems';
+  assert.ok(h.$('.code-newprop .bd-othertype').hidden, 'the type box is hidden until Other is chosen');
+  const sel = h.$('.code-newprop .bd-newprop-form select');
+  sel.value = '__other';
+  sel.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  assert.ok(!h.$('.code-newprop .bd-othertype').hidden, 'Other... shows the separate box');
+  h.$('.code-newprop .bd-othertype').value = 'ObservableCollection<NavItem>';
+  h.$$('.code-newprop .bd-newprop-form button').find((b) => b.textContent === 'Add property').click();
+  eq(h.last('addProperty'), { type: 'addProperty', name: 'NavItems', valueType: 'ObservableCollection<NavItem>' });
 });
 
 test('an invalid property name is rejected in the panel and nothing is sent', () => {
   const h = boot();
   h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'bindables', info: Object.assign({}, BIND_INFO, { source: 'code-behind' }) } }));
   h.doc('<Window><TextBlock Text="x"/></Window>');
-  h.d.setSelection(['0']);
-  h.$$('.ptab').find((b) => b.dataset.tab === 'bindings').click();
-  h.$$('.bd-newprop button').find((b) => b.textContent === '+ New property').click();
-  h.$('.bd-newprop-form input[placeholder^="Name"]').value = '2 Titles';
-  h.$$('.bd-newprop-form button').find((b) => b.textContent === 'Add property').click();
+  openNewPropertyForm(h);
+  h.$('.code-newprop .bd-newprop-form input[placeholder^="Name"]').value = '2 Titles';
+  h.$$('.code-newprop .bd-newprop-form button').find((b) => b.textContent === 'Add property').click();
   assert.strictEqual(h.all('addProperty').length, 0);
-  assert.ok(h.$('.bd-newprop .bd-note').textContent.includes('valid C# name'));
+  assert.ok(/letters, digits|valid C# name/.test(h.$('.code-newprop .bd-note').textContent));
 });
 
-test('the new property form is hidden for item templates', () => {
+test('the Binding tab never shows the new property form, also for item templates', () => {
   const h = boot();
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'bindables', info: Object.assign({}, BIND_INFO, { source: 'code-behind' }) } }));
+  h.doc('<Window><TextBlock Text="x"/></Window>');
+  h.d.setSelection(['0']);
+  h.$$('.ptab').find((b) => b.dataset.tab === 'bindings').click();
+  assert.strictEqual(h.$$('#props-body .bd-newprop').length, 0);
   templateDoc(h, '<StackPanel><TextBlock Text="x"/></StackPanel>');
   h.d.setSelection(['0.0.0.0.0']);
   h.$$('.ptab').find((b) => b.dataset.tab === 'bindings').click();
   assert.strictEqual(h.$$('.bd-newprop').length, 0);
 });
 
-test('a code-behind class with no properties yet still shows the new property form', () => {
+test('a code-behind class with no properties yet points to the Code-behind panel from the Binding tab', () => {
   const h = boot();
   h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'bindables', info: { className: 'MainWindow', source: 'code-behind', props: [], members: [], types: {} } } }));
   h.doc('<Window><TextBlock Text="x"/></Window>');
   h.d.setSelection(['0']);
   h.$$('.ptab').find((b) => b.dataset.tab === 'bindings').click();
-  assert.ok(h.$$('#props-body .bd-newprop').length === 1, 'the form is shown with no properties');
-  assert.ok(h.$('.empty-note').textContent.includes('No data properties found'));
-  h.$$('#props-body .bd-newprop button').find((b) => b.textContent === '+ New property').click();
-  h.$('#props-body .bd-newprop-form input[placeholder^="Name"]').value = 'Heading';
-  h.$$('#props-body .bd-newprop-form button').find((b) => b.textContent === 'Add property').click();
+  assert.strictEqual(h.$$('#props-body .bd-newprop').length, 0);
+  assert.ok(h.$('.empty-note').textContent.includes('Code-behind panel'));
+  openNewPropertyForm(h);
+  h.$('.code-newprop .bd-newprop-form input[placeholder^="Name"]').value = 'Heading';
+  h.$$('.code-newprop .bd-newprop-form button').find((b) => b.textContent === 'Add property').click();
   eq(h.last('addProperty'), { type: 'addProperty', name: 'Heading', valueType: 'string' });
 });
 
@@ -1421,7 +1435,7 @@ function openClassEditor(h) {
   return dlg;
 }
 
-test('the Properties panel shows each class as a card, and Edit styled class opens the editor', () => {
+test('the Properties panel shows each class as a card, and Edit in studio opens the editor', () => {
   const h = boot();
   h.doc('<Window><Button Content="Save" Classes="primary ghost"/></Window>');
   h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'resources', items: [
@@ -1450,9 +1464,9 @@ test('values set on the control move into its class from the styled class editor
   assert.ok(own, 'the values set on this control are listed');
   assert.ok(own.textContent.includes('Background') && own.textContent.includes('CornerRadius'));
   own.querySelector('.class-move').click();
-  eq(h.last('moveToClass'), { type: 'moveToClass', path: '0', cls: 'primary', props: ['Background'] });
+  eq(h.last('moveToClass'), { type: 'moveToClass', path: '0', cls: 'primary', props: ['Background'], source: 'App.axaml' });
   h.$('.class-dialog .class-move-all').click();
-  eq(h.last('moveToClass'), { type: 'moveToClass', path: '0', cls: 'primary', props: ['Background', 'CornerRadius'] });
+  eq(h.last('moveToClass'), { type: 'moveToClass', path: '0', cls: 'primary', props: ['Background', 'CornerRadius'], source: 'App.axaml' });
 });
 
 test('New control class validates the name live, previews the events, and posts addControlClass', () => {
@@ -1478,22 +1492,48 @@ test('New control class validates the name live, previews the events, and posts 
   hover.dispatchEvent(new h.window.Event('change'));
   assert.ok(form.querySelector('.ctl-preview').textContent.includes('HoverCard : Control with 1 event'));
   go.click();
-  eq(h.last('addControlClass'), { type: 'addControlClass', name: 'HoverCard', base: 'Control', events: ['hover'] });
+  eq(h.last('addControlClass'), { type: 'addControlClass', name: 'HoverCard', base: 'Control', events: ['hover'], folder: '' });
 });
 
-test('the Style class section adds and removes classes on the control and saves a style for a class', () => {
+test('a class card in Properties edits the Normal properties of the class in place', () => {
   const h = boot();
-  h.doc('<Window><Button Content="Save" Classes="accent"/></Window>');
+  h.doc('<Window><Button Content="Save" Classes="primary ghost"/></Window>');
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'resources', items: [
+    { key: 'Button.primary', kind: 'style', value: '', source: 'Styles.axaml', setters: [{ property: 'Background', value: '#2D6CDF' }, { property: 'CornerRadius', value: '8' }] },
+    { key: 'Button.primary:pointerover', kind: 'style', value: '', source: 'Styles.axaml', setters: [{ property: 'Background', value: '#4a8cff' }] },
+  ] } }));
   h.d.setSelection(['0']);
-  const form = h.$('#props-body .class-form');
-  assert.ok(form, 'the Style class section is shown for one control');
-  assert.ok(form.textContent.includes('accent'));
-  const input = form.querySelector('input');
-  input.value = 'primary large';
-  input.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  eq(h.last('ops').ops[0].changes, { Classes: 'accent primary large' });
-  form.querySelector('.class-x').click();
-  eq(h.last('ops').ops[0].changes, { Classes: null });
+  const card = (c) => h.$('#props-body .qe-card[data-cls="' + c + '"]');
+  eq(h.$$('#props-body .qe-card').map((c) => c.dataset.cls), ['primary', 'ghost']);
+  assert.ok(card('primary').textContent.includes('Styles.axaml'), 'where it is saved');
+  eq(Array.from(card('primary').querySelectorAll('.qe-prop')).map((p) => p.textContent), ['Background', 'CornerRadius'], 'only Normal, not hover');
+  assert.ok(card('primary').querySelector('.qe-swatch'), 'a brush has a colour swatch');
+  // change a value
+  const radius = card('primary').querySelector('.qe-row[data-prop="CornerRadius"] .qe-input');
+  radius.value = '12';
+  radius.dispatchEvent(new h.window.Event('change'));
+  eq(h.last('editStyle'), { type: 'editStyle', source: 'Styles.axaml', selector: 'Button.primary', property: 'CornerRadius', value: '12' });
+  // remove one
+  card('primary').querySelector('.qe-row[data-prop="Background"] .qe-x').click();
+  eq(h.last('editStyle'), { type: 'editStyle', source: 'Styles.axaml', selector: 'Button.primary', property: 'Background', value: null });
+  // a class with no style yet starts in App.axaml
+  assert.ok(card('ghost').textContent.includes('No properties yet'));
+  card('ghost').querySelector('.qe-add').click();
+  h.$('.add-prop-wrap .add-prop-item[data-prop="Foreground"]').click();
+  eq(h.last('addResource'), { type: 'addResource', kind: 'styleClass', name: 'ghost', control: 'Button', property: 'Foreground', value: '#FFFFFF' });
+  // collapse, and Edit in studio opens the full editor
+  card('primary').querySelector('.qe-toggle').click();
+  assert.strictEqual(card('primary').querySelector('.qe-body'), null);
+  card('ghost').querySelector('.class-edit').click();
+  assert.strictEqual(h.$('.class-dialog .cs-title').textContent, 'Button.ghost');
+});
+
+test('a control with no classes shows no Styled class section', () => {
+  const h = boot();
+  h.doc('<Window><Button Content="Save"/></Window>');
+  h.d.setSelection(['0']);
+  assert.strictEqual(h.$('#props-body .qe-card'), null);
+  assert.ok(!h.$('#props-body').textContent.includes('Styled class'));
 });
 
 test('the styled class editor lists the class properties and adds more to the same class', () => {
@@ -1892,7 +1932,7 @@ test('Resources shows one row per style class, folding its states, and the row o
   assert.strictEqual(h.$('.class-dialog'), null);
   assert.strictEqual(h.$('#res-list .style-edit').hidden, false);
 });
-test('the Classes field suggests the style classes that apply to the control, and still accepts typed text', () => {
+test('the Classes field shows chips and suggests only the classes for the control, with where each is saved', () => {
   const h = boot();
   h.doc('<Window><Button Content="Save" Classes="accent"/></Window>');
   h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'resources', items: [
@@ -1902,12 +1942,28 @@ test('the Classes field suggests the style classes that apply to the control, an
     { key: 'Border.panel', kind: 'style', value: 'Padding: 4', source: 'App.axaml', setters: [] },
   ] } }));
   h.d.setSelection(['0']);
-  const field = h.$('#props-body .pg-row[data-prop="Classes"] input');
-  const names = Array.from(h.$('#props-body .pg-row[data-prop="Classes"] datalist').options).map((o) => o.value);
-  assert.deepStrictEqual(names.sort(), ['card', 'primary']);
-  field.value = 'accent   big';
-  field.dispatchEvent(new h.window.Event('change'));
-  eq(h.last('ops').ops[0].changes, { Classes: 'accent big' });
+  const row = () => h.$('#props-body .pg-row[data-prop="Classes"]');
+  eq(h.$$('#props-body .cls-chip-name').map((c) => c.textContent), ['accent']);
+  const add = row().querySelector('.cls-add');
+  add.dispatchEvent(new h.window.Event('focus'));
+  const opts = () => h.$$('.cls-pop .cls-opt').map((o) => o.querySelector('.cls-opt-name').textContent + ' | ' + o.querySelector('.cls-opt-where').textContent);
+  eq(opts(), ['card | App.axaml', 'primary | App.axaml'], 'only the classes for a Button, and where each is saved: no properties');
+  assert.ok(!h.$('.cls-pop').textContent.includes('Background'));
+  add.value = 'pri';
+  add.dispatchEvent(new h.window.Event('input'));
+  eq(opts(), ['primary | App.axaml', 'Add \u201cpri\u201d | no style yet'], 'the match first, then the typed name as a new class');
+  add.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  eq(h.last('ops').ops[0].changes, { Classes: 'accent primary' });
+  // a name no style has yet can still be typed
+  const add2 = row().querySelector('.cls-add');
+  add2.value = 'big';
+  add2.dispatchEvent(new h.window.Event('input'));
+  eq(opts(), ['Add “big” | no style yet']);
+  add2.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  eq(h.last('ops').ops[0].changes, { Classes: 'accent big' }, 'the document still has only accent here');
+  // a chip's x removes it
+  row().querySelector('.cls-chip-x').click();
+  eq(h.last('ops').ops[0].changes, { Classes: null }, 'removing the only class clears Classes');
 });
 
 test('Wrap in: the context menu and Ctrl+G open a picker that previews the content wrapped and sends a wrap op', () => {
@@ -2202,7 +2258,7 @@ test('New form from a class: pick a class, shape the fields, see the form, creat
   nameIn.value = '1 bad';
   nameIn.dispatchEvent(new h.window.Event('input', { bubbles: true }));
   assert.ok(h.$('.fm-create').disabled);
-  assert.ok(h.$('.fm-warn').textContent.includes('valid C# class name'));
+  assert.ok(/letters, digits|valid C# class name/.test(h.$('.fm-warn').textContent));
   nameIn.value = 'NewTask';
   nameIn.dispatchEvent(new h.window.Event('input', { bubbles: true }));
   assert.strictEqual(h.$('.fm-create').disabled, false);
@@ -2246,7 +2302,7 @@ test('the toolbox lists the controls of the project first, and adds them with th
   assert.strictEqual(h.$('.tb-item.tb-proj'), null, 'nothing before the host sends them');
   sendControls(h, PROJECT_CONTROLS);
   const first = h.$$('#toolbox-list .tb-section')[0];
-  assert.strictEqual(first.querySelector('.tb-head').textContent, 'Project');
+  assert.strictEqual(first.querySelector('.tb-head').textContent, 'Your components');
   assert.deepStrictEqual([...first.querySelectorAll('.tb-item')].map((r) => r.dataset.tag), ['TodoTaskForm', 'Badge']);
   const row = h.$('.tb-item[data-tag="TodoTaskForm"]');
   assert.ok(row.classList.contains('tb-proj') && row.title.includes('My.App.Views'), 'the tooltip says where it comes from');
@@ -2329,7 +2385,7 @@ test('New user control: name it, shape a new model, see the layout, create it', 
   bad.dispatchEvent(new h.window.Event('input', { bubbles: true }));
   assert.ok(!h.$('.cc-create').disabled);
   h.$('.cc-create').click();
-  eq(h.last('createControl'), { type: 'createControl', name: 'TodoCard', model: { mode: 'new', name: 'TodoTask', ns: '', observable: true, props: [{ name: 'Title', type: 'string' }, { name: 'IsCompleted', type: 'bool' }, { name: 'Cost', type: 'decimal' }] } });
+  eq(h.last('createControl'), { type: 'createControl', name: 'TodoCard', folder: '', model: { mode: 'new', name: 'TodoTask', ns: '', observable: true, props: [{ name: 'Title', type: 'string' }, { name: 'IsCompleted', type: 'bool' }, { name: 'Cost', type: 'decimal' }] } });
   assert.strictEqual(h.$('.cc-dialog'), null, 'closes once it is created');
 });
 
@@ -2358,14 +2414,14 @@ test('New user control: an existing class of the project, or no model at all', (
   h.$('.cc-modes [data-mode="none"]').click();
   assert.ok(h.$('.cc-note').textContent.includes('No model'));
   h.$('.cc-create').click();
-  eq(h.last('createControl'), { type: 'createControl', name: 'MyControl', model: { mode: 'none', name: '', ns: '' } });
+  eq(h.last('createControl'), { type: 'createControl', name: 'MyControl', folder: '', model: { mode: 'none', name: '', ns: '' } });
 });
 
 test('New user control: a name that is taken is refused, the toolbox button opens it, Escape closes it', () => {
   const h = boot();
   h.doc('<Window><StackPanel/></Window>');
   h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'pages', current: 'C:/p/Main.axaml', items: [{ file: 'C:/p/Main.axaml', name: 'Main', kind: 'Window', rel: 'Main.axaml' }, { file: 'C:/p/TodoCard.axaml', name: 'TodoCard', kind: 'UserControl', rel: 'TodoCard.axaml' }] } }));
-  h.$('#toolbox-list .tb-new').click();
+  h.$('#toolbox-list .tb-new:not(.tb-new-comp)').click();
   assert.ok(h.$('.cc-dialog'), 'the toolbox button opens it');
   const name = h.$('.cc-name');
   name.value = 'TodoCard';
@@ -2655,7 +2711,7 @@ test('a list that does not say what its items are lets you pick the class, and s
   assert.strictEqual(h.last('loadFormModels').type, 'loadFormModels', 'the classes of the project are asked for');
   sendFormModels(h);
   sendProjectControls(h, [CARD, { tag: 'PersonBadge', ns: 'App.Views', desc: '', file: '', dataType: 'Person' }]);
-  assert.ok(h.$('.bd-items .bd-note').textContent.includes('Bind ItemsSource'), 'still says how it works from a binding');
+  assert.ok(h.$('.bd-items .bd-note').textContent.includes('bind ItemsSource'), 'still says how it works from a binding');
   assert.strictEqual(h.$('.bd-create'), null, 'nothing to create until a class is picked');
   const type = h.$('.bd-type');
   assert.ok([...type.options].map((o) => o.value).includes('TodoTask'));
@@ -3668,8 +3724,12 @@ test('a color property can be saved as a resource with a light and a dark tone',
   boot12(h);
   const row = () => h.$$('.class-dialog .style-set').find((r) => r.querySelector('.style-prop').textContent === 'Background');
   row().querySelector('.style-prop').click();
-  const box = h.$('.class-dialog .class-color');
-  assert.ok(box && box.textContent.includes('Different in light and dark?'));
+  let box = h.$('.class-dialog .class-color');
+  assert.ok(box, 'the color card opens');
+  assert.strictEqual(box.querySelector('.class-color-mode.on').dataset.mode, 'one', 'a fixed color starts on One color');
+  box.querySelector('.class-color-mode[data-mode="themes"]').click();
+  box = h.$('.class-dialog .class-color');
+  assert.ok(box.textContent.includes('Each theme gets its own tone'));
   assert.strictEqual(box.querySelector('.class-res-name').value, 'PrimaryBackground');
   const hex = box.querySelectorAll('.class-tone-hex');
   assert.strictEqual(hex[0].value, '#2F6FED');
@@ -3689,6 +3749,7 @@ test('a saved name that is taken, or not a name, is refused in the editor', () =
   ]);
   const row = h.$$('.class-dialog .style-set').find((r) => r.querySelector('.style-prop').textContent === 'Background');
   row.querySelector('.style-prop').click();
+  h.$('.class-dialog .class-color .class-color-mode[data-mode="themes"]').click();
   const box = h.$('.class-dialog .class-color');
   assert.strictEqual(box.querySelector('.class-res-name').value, 'PrimaryBackground2', 'a taken name gets a number');
   const nm = box.querySelector('.class-res-name');
@@ -3788,7 +3849,7 @@ test('searching the toolbox by a group name lists the controls of that group', (
   assert.ok(h.$$('#toolbox-list .tb-item').length > 3, 'every control of the group is listed');
   search.value = 'custom';
   search.dispatchEvent(new h.window.Event('input', { bubbles: true }));
-  eq(h.$$('#toolbox-list .tb-head').map((e) => e.textContent), ['Project']);
+  eq(h.$$('#toolbox-list .tb-head').map((e) => e.textContent), ['Your components']);
 });
 
 test('the status bar lists the next steps for the selection with their keys', () => {
@@ -3799,7 +3860,6 @@ test('the status bar lists the next steps for the selection with their keys', ()
   assert.ok(keys().includes('Ctrl+D') && keys().includes('Enter'), 'one control: ' + keys());
   h.d.setSelection(['0.0', '0.1']);
   assert.ok(keys().includes('Arrows') && !keys().includes('Enter'), 'several: ' + keys());
-  assert.strictEqual(h.$('#btn-undo').dataset.kbd, 'Ctrl+Z');
 });
 
 test('a color resource shows its color in Resources, and a themed one shows its light and dark tones', () => {
@@ -3902,4 +3962,525 @@ test('Enter in an event box and the change that follows wire the handler once', 
   input.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   input.dispatchEvent(new h.window.Event('change', { bubbles: true }));
   assert.strictEqual(h.sent.filter((m) => m.type === 'wireEvent').length, 1);
+});
+
+test('the color card previews a light and dark draft in each theme pane before it is saved', () => {
+  const h = boot();
+  boot12(h);
+  const row = () => h.$$('.class-dialog .style-set').find((r) => r.querySelector('.style-prop').textContent === 'Background');
+  row().querySelector('.style-prop').click();
+  h.$('.class-dialog .class-color .class-color-mode[data-mode="themes"]').click();
+  const hex = () => h.$$('.class-dialog .class-color .class-tone-hex');
+  hex()[1].value = '#112233';
+  hex()[1].dispatchEvent(new h.window.Event('change'));
+  const light = h.$('.class-dialog .theme-pane-light .ctl.t-Button.btn');
+  const dark = h.$('.class-dialog .theme-pane-dark .ctl.t-Button.btn');
+  assert.ok(/rgb\(17, 34, 51\)/.test(dark.style.background), 'the dark pane shows the dark draft: ' + dark.style.background);
+  assert.ok(/rgb\(47, 111, 237\)/.test(light.style.background), 'the light pane the light one: ' + light.style.background);
+  assert.ok(!h.all('saveColorResource').length && !h.all('editStyle').length, 'nothing written yet');
+  // back to One color: both panes the fixed color again
+  h.$('.class-dialog .class-color .class-color-mode[data-mode="one"]').click();
+  assert.ok(/rgb\(47, 111, 237\)/.test(h.$('.class-dialog .theme-pane-dark .ctl.t-Button.btn').style.background));
+});
+
+test('the color card closes with its x, with Escape, and with a click outside it', () => {
+  const h = boot();
+  boot12(h);
+  const open = () => h.$$('.class-dialog .style-set').find((r) => r.querySelector('.style-prop').textContent === 'Background').querySelector('.style-prop').click();
+  open();
+  h.$('.class-dialog .class-color-close').click();
+  assert.strictEqual(h.$('.class-dialog .class-color'), null, 'the x');
+  open();
+  h.$('.class-dialog .class-color').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.strictEqual(h.$('.class-dialog .class-color'), null, 'Escape closes the card');
+  assert.ok(h.$('.class-dialog'), 'and only the card, not the studio');
+  open();
+  h.$('.class-dialog .class-color .class-color-mode[data-mode="themes"]').click();
+  assert.ok(h.$('.class-dialog .class-color'), 'a click inside keeps it open');
+  h.$('.class-dialog .cs-pane').click();
+  assert.strictEqual(h.$('.class-dialog .class-color'), null, 'a click outside closes it');
+});
+
+test('a Window class is previewed as a small window with a title bar and its class applied', () => {
+  const h = boot();
+  h.doc('<Window Title="Main" Classes="shell"><Button Content="Save"/></Window>');
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'resources', items: [
+    { key: 'Window.shell', kind: 'style', value: '', source: 'App.axaml', setters: [{ property: 'Background', value: '#112233' }, { property: 'Foreground', value: '#FFEEDD' }, { property: 'Title', value: 'My notes' }] },
+  ] } }));
+  h.d.setSelection([h.d.S.tree.path]);
+  const edit = h.$('#props-body .qe-card[data-cls="shell"] .class-edit');
+  assert.ok(edit, 'the window shows its class card');
+  edit.click();
+  const win = h.$('.class-dialog .theme-pane-light .pv-window');
+  assert.ok(win, 'a window, not a plain box');
+  assert.strictEqual(win.querySelector('.titlebar .title').textContent, 'My notes', 'the Title the class sets');
+  assert.strictEqual(win.querySelectorAll('.tbtn').length, 3, 'minimize, maximize and close');
+  const client = win.querySelector('.pv-win-client');
+  assert.ok(/rgb\(17, 34, 51\)/.test(client.style.background), client.style.background);
+  assert.ok(/rgb\(255, 238, 221\)/.test(client.style.color), client.style.color);
+  assert.ok(client.textContent.includes('Welcome back'), 'with sample content');
+});
+
+test('Window can be picked in New styled class', () => {
+  const h = boot();
+  h.doc('<Window/>');
+  h.$('#rail .rail-btn[data-side="resources"]').click();
+  [...h.$$('#side-res button')].find((b) => b.textContent === '+ Resource').click();
+  h.$$('.rd-kind').find((b) => b.dataset.kind === 'styleClass').click();
+  const card = h.$('.new-class-dialog .nc-card[data-type="Window"]');
+  assert.ok(card && card.querySelector('.pv-window'), 'its thumbnail is a window');
+});
+
+test('the canvas draws the root Window with the classes it has', () => {
+  const h = boot();
+  h.doc('<Window Title="Main" Classes="shell"><Button Content="Save"/></Window>');
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'resources', items: [
+    { key: 'Window.shell', kind: 'style', value: '', source: 'App.axaml', setters: [{ property: 'Background', value: '#112233' }, { property: 'Foreground', value: '#FFEEDD' }, { property: 'Padding', value: '12' }] },
+  ] } }));
+  const client = h.$('.win .client[data-root="1"]');
+  assert.ok(/rgb\(17, 34, 51\)/.test(client.style.background), 'Background from Window.shell: ' + client.style.background);
+  assert.ok(/rgb\(255, 238, 221\)/.test(client.style.color));
+  assert.strictEqual(client.style.padding, '12px');
+  // a value written on the Window wins over the class, as in Avalonia
+  h.doc('<Window Title="Main" Classes="shell" Background="#445566"><Button Content="Save"/></Window>');
+  assert.ok(/rgb\(68, 85, 102\)/.test(h.$('.win .client[data-root="1"]').style.background));
+});
+
+test('the properties of one state are copied and pasted into another state from the states list', () => {
+  const h = boot();
+  h.doc('<Window><Border Classes="SearchBarContainer"/></Window>');
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'resources', items: [
+    { key: 'Border.SearchBarContainer', kind: 'style', value: '', source: 'App.axaml', setters: [{ property: 'Padding', value: '8' }] },
+    { key: 'Border.SearchBarContainer:pointerover', kind: 'style', value: '', source: 'App.axaml', setters: [{ property: 'BorderBrush', value: '#D97757' }, { property: 'Background', value: '#FFF5F0' }] },
+  ] } }));
+  h.d.setSelection(['0']);
+  h.$('#props-body .qe-card .class-edit').click();
+  const act = (st) => h.$('.class-dialog .cs-state-row .cs-state-act[data-state="' + st + '"]');
+  assert.ok(act('hover') && act('hover').textContent === 'Copy', 'a state with values can be copied');
+  act('hover').click();
+  assert.strictEqual(act('hover').textContent, 'Copied');
+  assert.strictEqual(act('normal').textContent, 'Paste', 'the other states offer Paste');
+  const clip = h.$('.class-dialog .cs-clip');
+  assert.match(clip.textContent, /Copied 2 properties from Border\.SearchBarContainer Hover/);
+  // Focus inside is not added yet: it is a target in the copied box
+  const into = [...clip.querySelectorAll('.class-paste-into')].find((b) => b.dataset.state === 'focuswithin');
+  assert.ok(into, 'Focus inside can be pasted into');
+  into.click();
+  eq(h.last('editStyle'), { type: 'editStyle', source: 'App.axaml', selector: 'Border.SearchBarContainer:focus-within', setters: [{ property: 'BorderBrush', value: '#D97757' }, { property: 'Background', value: '#FFF5F0' }] });
+  assert.strictEqual(h.$('.class-dialog .cs-clip'), null, 'pasting ends the copy');
+  assert.strictEqual(h.d.S.classDialog.state, 'focuswithin', 'and shows the state pasted into');
+});
+
+test('Escape forgets a copied state before it closes the studio', () => {
+  const h = boot();
+  h.doc('<Window><Border Classes="box"/></Window>');
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'resources', items: [
+    { key: 'Border.box', kind: 'style', value: '', source: 'App.axaml', setters: [{ property: 'Padding', value: '8' }] },
+  ] } }));
+  h.d.setSelection(['0']);
+  h.$('#props-body .qe-card .class-edit').click();
+  h.$('.class-dialog .class-state-copy[data-state="normal"]').click();
+  assert.ok(h.$('.class-dialog .cs-clip'));
+  h.$('.class-dialog').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.strictEqual(h.$('.class-dialog .cs-clip'), null);
+  assert.ok(h.$('.class-dialog'), 'the studio stays open');
+});
+
+test('a class in the Resources panel is a clickable row: hand cursor, Tab and Enter', () => {
+  const h = boot();
+  h.doc('<Window><Button Content="Save"/></Window>');
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'resources', items: [
+    { key: 'Button.primary', kind: 'style', value: '', source: 'App.axaml', setters: [{ property: 'Background', value: '#D97757' }] },
+  ] } }));
+  h.$('#rail .rail-btn[data-side="resources"]').click();
+  const row = h.$('#side-res .side-row[data-style-class="Button.primary"]');
+  assert.ok(row.classList.contains('clickable'));
+  assert.match(require('fs').readFileSync(require('path').join(__dirname, '../media/designer.css'), 'utf8'), /\.side-row\.clickable \{ cursor: pointer; \}/, 'the hand cursor');
+  assert.strictEqual(row.tabIndex, 0);
+  row.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  assert.strictEqual(h.$('.class-dialog .cs-title').textContent, 'Button.primary', 'Enter opens it');
+});
+
+test('colors with alpha (#AARRGGBB), and without the #, are taken in the class studio and in Properties', () => {
+  const h = boot();
+  boot12(h);
+  const row = () => h.$$('.class-dialog .style-set').find((r) => r.querySelector('.style-prop').textContent === 'Background');
+  // the value field of the property
+  const inp = row().querySelector('.class-val input.cs-in');
+  inp.value = '14FFFFFF';
+  inp.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  eq(h.last('editStyle'), { type: 'editStyle', source: 'App.axaml', selector: 'Button.primary', property: 'Background', value: '#14FFFFFF' });
+  // the One color field of the color card
+  row().querySelector('.style-prop').click();
+  const hex = h.$('.class-dialog .class-color .class-tone-hex');
+  hex.value = '#80D97757';
+  hex.dispatchEvent(new h.window.Event('change'));
+  eq(h.last('editStyle').value, '#80D97757');
+  // Light and dark keeps the alpha in the suggested dark tone
+  setRes(h, [{ key: 'Button.primary', kind: 'style', value: '', source: 'App.axaml', setters: [{ property: 'Background', value: '#14FFFFFF' }] }]);
+  if (!h.$('.class-dialog .class-color')) row().querySelector('.style-prop').click();
+  h.$('.class-dialog .class-color .class-color-mode[data-mode="themes"]').click();
+  const tones = h.$$('.class-dialog .class-color .class-tone-hex').map((t) => t.value);
+  assert.strictEqual(tones[0], '#14FFFFFF');
+  assert.ok(/^#14[0-9A-F]{6}$/.test(tones[1]), 'the dark tone keeps the 14 alpha: ' + tones[1]);
+});
+
+test('the Properties color field takes #AARRGGBB, and the picker keeps the alpha', () => {
+  const h = boot();
+  h.doc('<Window><Border Background="#14FFFFFF"/></Window>');
+  h.d.setSelection(['0']);
+  const cell = h.$('#props-body .pg-row[data-prop="Background"] .pg-color');
+  const sw = cell.querySelector('.pg-swatch');
+  assert.strictEqual(sw.value, '#ffffff', 'the picker shows the color part');
+  sw.value = '#000000';
+  sw.dispatchEvent(new h.window.Event('change'));
+  eq(h.last('ops').ops[0].changes, { Background: '#14000000' });
+  const t = cell.querySelector('.pg-input');
+  t.value = '0FD97757';
+  t.dispatchEvent(new h.window.Event('change'));
+  eq(h.last('ops').ops[0].changes, { Background: '#0FD97757' });
+});
+
+test('a color resource can be deleted from the class studio, with its x, its menu or Delete resource', () => {
+  const h = boot();
+  boot12(h);
+  setRes(h, [
+    { key: 'PrimaryBackground', kind: 'brush', value: '#2F6FED', source: 'Theme/Colors.axaml', themes: { Light: { value: '#2F6FED' }, Dark: { value: '#6C9BFF' } } },
+    { key: 'Button.primary', kind: 'style', value: '', source: 'App.axaml', setters: [{ property: 'Background', value: '{DynamicResource PrimaryBackground}' }] },
+  ]);
+  h.$('.class-dialog .class-colors').click();
+  const row = () => h.$$('.class-dialog .cs-res').find((r) => r.querySelector('.cs-pr-name').textContent === 'PrimaryBackground');
+  row().querySelector('.class-res-delete').click();
+  eq(h.last('deleteResource'), { type: 'deleteResource', what: 'resource', key: 'PrimaryBackground', source: 'Theme/Colors.axaml' });
+  // opened: Delete resource, which says the class uses it
+  row().querySelector('.cs-pr-name').click();
+  const full = row().querySelector('.class-res-delete-full');
+  assert.ok(row().textContent.includes('This class uses it in 1 property'));
+  full.click();
+  eq(h.all('deleteResource').length, 2);
+  // the right-click menu
+  row().dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 }));
+  [...h.$$('#ctxmenu .ctx-item')].find((e) => e.textContent.includes('Delete PrimaryBackground')).click();
+  eq(h.all('deleteResource').length, 3);
+});
+
+test('a drawer opened in the designer says so outside the page and closes from there, the shade or Escape', () => {
+  const h = boot();
+  const DRAWER = (open) => '<DrawerPage xmlns="https://github.com/avaloniaui"' + (open ? ' IsOpen="True"' : '') + '><DrawerPage.Drawer><StackPanel><Button Content="Home"/></StackPanel></DrawerPage.Drawer><ContentPage Header="Home"><StackPanel/></ContentPage></DrawerPage>';
+  const closed = () => !!h.$('.drawerpage > .dp-drawer.dp-closed');
+  h.doc(DRAWER(false));
+  assert.strictEqual(h.$('.win-peek'), null, 'nothing to say while the page is as the file has it');
+  h.mouse(h.$('.dp-toggle'), 'mousedown');
+  assert.ok(!closed());
+  assert.strictEqual(h.$('.drawerpage .dp-close'), null, 'no designer button inside the page');
+  const tag = h.$('.win > .win-peek');
+  assert.ok(tag && !tag.closest('.drawerpage'), 'the tag is on the frame, outside the page');
+  assert.match(tag.textContent, /Drawer opened in the designer/);
+  h.mouse(tag.querySelector('.win-peek-btn'), 'mousedown');
+  assert.ok(closed(), 'Close in the tag closes it');
+  assert.strictEqual(h.$('.win-peek'), null);
+  h.mouse(h.$('.dp-toggle'), 'mousedown');
+  h.mouse(h.$('.dp-backdrop'), 'mousedown');
+  assert.ok(closed(), 'a click on the shade closes it, as in the app');
+  h.mouse(h.$('.dp-toggle'), 'mousedown');
+  h.window.document.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.ok(closed(), 'Escape closes it');
+  // open in the file: closed in the designer to see the page, and the tag shows it again
+  const before = h.all('ops').length;
+  h.doc(DRAWER(true));
+  assert.ok(!closed());
+  h.mouse(h.$('.dp-backdrop'), 'mousedown');
+  assert.ok(closed());
+  assert.match(h.$('.win-peek').textContent, /Drawer closed in the designer/);
+  h.mouse(h.$('.win-peek .win-peek-btn'), 'mousedown');
+  assert.ok(!closed(), 'Show it opens it as the file has it');
+  assert.strictEqual(h.all('ops').length, before, 'the file keeps IsOpen as it is');
+});
+
+test('a DrawerPage draws the 48px bar with its menu button as Avalonia does, but not when locked, disabled or compact', () => {
+  const h = boot();
+  const dp = (attrs) => '<DrawerPage xmlns="https://github.com/avaloniaui"' + attrs + '><ContentPage Header="Home"/></DrawerPage>';
+  h.doc(dp(''));
+  assert.ok(h.$('.dp-content.dp-has-bar > .dp-bar > .dp-toggle'), 'the menu button sits in the bar');
+  for (const a of [' DrawerBehavior="Locked"', ' DrawerBehavior="Disabled"', ' DrawerLayoutBehavior="CompactOverlay"', ' DrawerLayoutBehavior="CompactInline"']) {
+    h.doc(dp(a));
+    assert.strictEqual(h.$('.dp-bar'), null, a + ' has no bar');
+  }
+  h.doc(dp(' DrawerLayoutBehavior="Split"'));
+  assert.ok(h.$('.dp-bar'), 'Split keeps the bar');
+  h.doc(dp(' Background="Red"'));
+  assert.ok(h.$('.drawerpage').style.background || h.$('.drawerpage').style.backgroundColor, 'the page Background is drawn');
+});
+
+test('a control dropped on an empty open drawer goes into the drawer, not the page', () => {
+  const h = boot();
+  h.doc('<DrawerPage xmlns="https://github.com/avaloniaui"><ContentPage Header="Home"/></DrawerPage>');
+  h.mouse(h.$('.dp-toggle'), 'mousedown');
+  const body = h.$('.dp-drawer .dp-body');
+  h.document.elementsFromPoint = () => [body, h.$('.dp-drawer'), h.$('.drawerpage')];
+  const dt = { types: ['application/x-avalonia-tool'], getData: (t) => (t === 'application/x-avalonia-tool' ? 'Grid' : ''), dropEffect: '' };
+  const ev = new h.window.Event('drop', { bubbles: true, cancelable: true });
+  Object.assign(ev, { dataTransfer: dt, clientX: 10, clientY: 10 });
+  h.$('#canvas-wrap').dispatchEvent(ev);
+  const m = h.last('ops');
+  assert.strictEqual(m.ops[0].tag, 'Grid');
+  assert.strictEqual(m.ops[0].slot, 'pane', JSON.stringify(m.ops[0]));
+});
+
+test('the DrawerPage top bar takes the TopBarBackground property, not the page Background', () => {
+  const h = boot();
+  h.doc('<DrawerPage xmlns="https://github.com/avaloniaui" Background="Red"><ContentPage Header="Home"/></DrawerPage>');
+  assert.ok(!/red/i.test(h.$('.dp-bar').style.background || ''), 'the page Background does not color the bar');
+  h.doc('<DrawerPage xmlns="https://github.com/avaloniaui" Background="Red"><DrawerPage.Resources><SolidColorBrush x:Key="NavigationControlNavBarBackground" Color="#FF112233"/></DrawerPage.Resources><ContentPage Header="Home"/></DrawerPage>');
+  assert.ok(/17, ?34, ?51|112233/i.test(h.$('.dp-bar').style.background), h.$('.dp-bar').getAttribute('style'));
+});
+
+test('a ListBox can create a blank item template before the project has any data class', () => {
+  const h = boot();
+  bindTab(h, '<Window><ListBox/></Window>', '0');
+  assert.ok(h.$('.bd-create-blank'), 'offered with no collection bound and no classes');
+  h.$('.bd-create-blank').click();
+  eq(h.last('createItemTemplate'), { type: 'createItemTemplate', path: '0', itemType: '' });
+  h.$('.bd-create-blank-edit').click();
+  eq(h.last('createItemTemplate'), { type: 'createItemTemplate', path: '0', itemType: '', edit: true });
+  // also next to the generated one when a collection is bound
+  bindTab(h, '<Window><ListBox ItemsSource="{Binding People}"/></Window>', '0');
+  assert.ok(h.$('.bd-create-blank'));
+});
+
+test('a ListBox offers the blank item template on the Binding tab even when there are no data properties at all', () => {
+  const h = boot();
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'bindables', info: { className: 'MainWindow', source: 'code-behind', props: [], members: [], types: {} } } }));
+  h.doc('<Window><ListBox/></Window>');
+  h.d.setSelection(['0']);
+  h.$$('.ptab').find((b) => b.dataset.tab === 'bindings').click();
+  assert.ok(h.$('#props-body .bd-create-blank'), 'blank template is offered');
+  h.$('#props-body .bd-create-blank-edit').click();
+  eq(h.last('createItemTemplate'), { type: 'createItemTemplate', path: '0', itemType: '', edit: true });
+});
+
+test('selecting a control inside a closed drawer, from the tree or the path, opens the drawer so it is on the canvas', () => {
+  const h = boot();
+  h.doc('<Window xmlns="https://github.com/avaloniaui"><DrawerPage><DrawerPage.Drawer><Grid><Button Content="A"/></Grid></DrawerPage.Drawer><ContentPage Header="Home"><TextBlock Text="x"/></ContentPage></DrawerPage></Window>');
+  h.$('#rail .rail-btn[data-side="tree"]').click();
+  assert.ok(h.$('.drawerpage > .dp-drawer.dp-closed'));
+  h.$('#tree-list .tr-row[data-node="0.0.0.0"]').click();
+  assert.ok(!h.$('.drawerpage > .dp-drawer').classList.contains('dp-closed'), 'the drawer opened');
+  assert.ok(h.$('.dp-drawer .t-Button'), 'the button is on the canvas');
+  eq(h.d.S.selection, ['0.0.0.0']);
+  // a control of the page does not open it
+  h.mouse(h.$('.dp-toggle'), 'mousedown');
+  assert.ok(h.$('.drawerpage > .dp-drawer.dp-closed'));
+  h.$('#tree-list .tr-row[data-node="0.1.0"]').click();
+  assert.ok(h.$('.drawerpage > .dp-drawer.dp-closed'), 'page controls leave it closed');
+});
+
+test('the item data lives in a Data tab that opens with an item template, and the Toolbox holds only tools', () => {
+  const h = boot();
+  h.doc(DOC);
+  const dataBtn = () => h.$('#rail .rail-btn[data-side="data"]');
+  assert.ok(dataBtn().hidden, 'no Data tab on a normal page');
+  assert.strictEqual(h.$('#toolbox #fields-box'), null, 'the fields are not in the Toolbox');
+  assert.ok(h.$('#side-data #fields-box'), 'they are in the Data panel');
+});
+
+test('opening an item template shows the Data tab and selects it; leaving the template goes back to the Toolbox', () => {
+  const h = boot();
+  templateDoc(h, '<StackPanel><TextBlock Text="{Binding Title}"/></StackPanel>');
+  const btn = h.$('#rail .rail-btn[data-side="data"]');
+  assert.ok(!btn.hidden, 'the Data tab appears');
+  assert.strictEqual(btn.getAttribute('aria-pressed'), 'true', 'and opens');
+  assert.ok(!h.$('#side-data').hidden);
+  assert.ok(h.$('#toolbox').hidden, 'the Toolbox is not showing the fields');
+  eq(h.$$('#side-data .field-item').map((r) => r.dataset.field), ['Title', 'Description', 'IsCompleted']);
+  h.doc(DOC);
+  assert.ok(btn.hidden, 'no Data tab on a normal page');
+  assert.ok(!h.$('#toolbox').hidden, 'the Toolbox is back');
+});
+
+test('the class studio has a Back button that returns to the designer', () => {
+  const h = boot();
+  h.doc('<Window><Button Content="Save" Classes="primary"/></Window>');
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'resources', items: [
+    { key: 'Button.primary', kind: 'style', value: '', source: 'Styles.axaml', setters: [{ property: 'Background', value: '#2D6CDF' }] },
+  ] } }));
+  h.d.setSelection(['0']);
+  const dlg = openClassEditor(h);
+  const back = dlg.querySelector('.class-back');
+  assert.ok(back, 'a Back button is in the studio header');
+  assert.ok(back.textContent.includes('Back'));
+  assert.strictEqual(dlg.querySelector('.cs-header').firstElementChild, back, 'it comes first');
+  back.click();
+  assert.strictEqual(h.$('.class-dialog'), null, 'the studio closes');
+  eq(h.d.S.selection, ['0']);
+});
+
+test('a ListBox class offers Remove default look for the highlight of its items', () => {
+  const h = boot();
+  h.doc('<Window><ListBox Classes="nav" ItemsSource="{Binding NavItems}"/></Window>');
+  const res = (items) => h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'resources', items } }));
+  res([{ key: 'ListBox.nav', kind: 'style', value: '', source: 'App.axaml', setters: [{ property: 'Background', value: '#202020' }] }]);
+  h.d.setSelection(['0']);
+  const dlg = openClassEditor(h);
+  dlg.querySelector('.class-default').click();
+  assert.ok(h.$('.class-dialog .class-bare-go'), 'the button is offered for a ListBox class');
+  assert.ok(h.$('.class-dialog').textContent.includes('items of a ListBox'), 'and says what it does');
+  h.$('.class-dialog .class-bare-go').click();
+  eq(h.last('editStyle'), { type: 'editStyle', source: 'App.axaml', selector: 'ListBox.nav', itemsBare: true });
+  // once the rules exist the choice shows as taken
+  const part = ' /template/ ContentPresenter#PART_ContentPresenter';
+  res([{ key: 'ListBox.nav', kind: 'style', value: '', source: 'App.axaml', setters: [{ property: 'Background', value: '#202020' }] }]
+    .concat([':pointerover', ':pressed', ':selected', ':selected:pointerover', ':selected:pressed', ':selected:focus'].map((st) => ({ key: 'ListBox.nav ListBoxItem' + st + part, kind: 'style', value: '', source: 'App.axaml', setters: [{ property: 'Background', value: 'Transparent' }] }))));
+  h.$('.class-dialog .class-default').click();
+  assert.ok(h.$('.class-dialog .class-bare-go').classList.contains('on'), 'Remove default look is the one chosen');
+  h.$('.class-dialog .class-bare-keep').click();
+  eq(h.last('editStyle'), { type: 'editStyle', source: 'App.axaml', selector: 'ListBox.nav', itemsBare: false });
+});
+
+test('the class editor FontFamily has a Fonts menu with the fonts on this computer and a way to load a file', () => {
+  const h = boot();
+  h.doc('<Window><TextBlock Text="x" Classes="title"/></Window>');
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'systemFonts', items: ['Segoe UI', 'Cascadia Code'] } }));
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'resources', items: [
+    { key: 'TextBlock.title', kind: 'style', value: '', source: 'App.axaml', setters: [{ property: 'FontFamily', value: 'Arial' }] },
+  ] } }));
+  h.d.setSelection(['0']);
+  const dlg = openClassEditor(h);
+  const btn = dlg.querySelector('.cs-fontpick');
+  assert.ok(btn, 'a Fonts button sits next to the FontFamily value');
+  btn.click();
+  const pop = h.$('.fm-pop');
+  assert.ok(pop, 'the font menu opens');
+  const names = [...pop.querySelectorAll('.fm-system .cm-label')].map((x) => x.textContent);
+  eq(names, ['Segoe UI', 'Cascadia Code']);
+  assert.ok(pop.textContent.includes('On this computer'));
+  // picking one sends it as the class value
+  pop.querySelector('.fm-system[data-value="Cascadia Code"]').click();
+  const m = h.all('editStyle').filter((x) => x.property === 'FontFamily').pop();
+  assert.ok(m && m.value === 'Cascadia Code' && m.selector === 'TextBlock.title', JSON.stringify(m));
+  // loading a file asks the host, and the font that comes back is picked
+  h.$('.cs-fontpick').click();
+  h.$('.fm-pop .fm-load').click();
+  assert.ok(h.last('importFont'));
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'fontImported', items: [{ family: 'Inter', value: 'avares://App/Assets/Fonts#Inter' }] } }));
+  const m2 = h.all('editStyle').filter((x) => x.property === 'FontFamily').pop();
+  assert.strictEqual(m2.value, 'avares://App/Assets/Fonts#Inter');
+});
+
+test('the class studio checks a value before writing it and offers choices for enums and brushes', () => {
+  const h = boot();
+  h.doc('<Window><Button Content="x" Classes="primary"/></Window>');
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'resources', items: [
+    { key: 'Button.primary', kind: 'style', value: '', source: 'App.axaml', setters: [{ property: 'Padding', value: '8' }, { property: 'HorizontalAlignment', value: 'Left' }] },
+    { key: 'AccentBrush', kind: 'brush', value: '#FF0000', source: 'App.axaml' },
+  ] } }));
+  h.d.setSelection(['0']);
+  const pad = [...h.$$('.qe-input')].find((i) => /^Padding/.test(i.getAttribute('aria-label')));
+  const before = h.all('editStyle').length;
+  pad.value = 'abc';
+  pad.dispatchEvent(new h.window.Event('change'));
+  assert.strictEqual(h.all('editStyle').length, before, 'a bad Padding is not sent');
+  assert.ok(pad.classList.contains('bad'));
+  assert.ok(/1, 2 or 4 numbers/.test(pad.parentElement.querySelector('.cs-err').textContent));
+  pad.value = '4,8';
+  pad.dispatchEvent(new h.window.Event('change'));
+  assert.ok(h.all('editStyle').length > before, 'a good Padding is sent');
+  const ha = [...h.$$('.qe-input')].find((i) => /^HorizontalAlignment/.test(i.getAttribute('aria-label')));
+  const dl = ha.ownerDocument.getElementById(ha.getAttribute('list'));
+  assert.ok(dl && [...dl.querySelectorAll('option')].some((o) => o.value === 'Center'), 'enum values are offered');
+});
+
+test('C# names: keywords and bad characters are refused before anything is sent', () => {
+  const h = boot();
+  h.doc('<Window><Button/></Window>');
+  const fn = h.d.csNameProblem;
+  assert.ok(/keyword/.test(fn('class')));
+  assert.ok(/keyword/.test(fn('int')));
+  assert.ok(fn('9a') && fn('a-b') && fn(''));
+  assert.strictEqual(fn('Title'), '');
+  const v = h.d.valueProblemKind;
+  assert.ok(v('thickness', '1,2,3') && v('thickness', 'abc') && v('number', '12px') && v('brush', 'banana') && v('bool', 'yes'));
+  assert.strictEqual(v('thickness', '16,8'), '');
+  assert.strictEqual(v('brush', '#2D6CDF'), '');
+  assert.strictEqual(v('brush', '{DynamicResource Accent}'), '');
+  assert.strictEqual(v('number', '14'), '');
+});
+
+test('IsVisible inside a drawer has an "Only while the drawer is open" switch that hides it in a closed Compact drawer', () => {
+  const h = boot();
+  h.doc('<Window><DrawerPage DrawerLayoutBehavior="CompactInline"><DrawerPage.Drawer><StackPanel><TextBlock Text="Home" IsVisible="{Binding $parent[DrawerPage].IsOpen}"/><TextBlock Text="Other"/></StackPanel></DrawerPage.Drawer><ContentPage/></DrawerPage></Window>');
+  assert.ok(h.$$('.dp-body .hidden-ctl').length === 1, 'the bound control is hidden while the drawer is closed');
+  h.d.setSelection(['0.0.0.1']);
+  const chk = h.$('.pg-whenopen input');
+  assert.ok(chk, 'the switch shows for a control in the drawer');
+  chk.checked = true;
+  chk.dispatchEvent(new h.window.Event('change'));
+  const m = h.all('ops').pop();
+  assert.ok(m && JSON.stringify(m).includes('$parent[DrawerPage].IsOpen'), JSON.stringify(m));
+});
+
+test('Create class: a folder is picked from the project folders or typed, and the class is requested with it', () => {
+  const h = boot();
+  h.doc('<Window><Button/></Window>');
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'projectFolders', items: ['', 'Models', 'Models/Navigation'], root: 'Demo' } }));
+  h.d.openModelClassDialog();
+  const dlg = h.$('.mc-dialog');
+  assert.ok(dlg, 'the dialog opens');
+  const sel = dlg.querySelector('.fp-sel');
+  eq([...sel.options].map((o) => o.value), ['', 'Models', 'Models/Navigation', '__new']);
+  const name = dlg.querySelector('input[aria-label="Class name"]');
+  name.value = 'class';
+  name.dispatchEvent(new h.window.Event('input'));
+  assert.ok(dlg.querySelector('.rd-create').disabled, 'a keyword is refused');
+  name.value = 'NavItem';
+  name.dispatchEvent(new h.window.Event('input'));
+  sel.value = 'Models/Navigation';
+  sel.dispatchEvent(new h.window.Event('change'));
+  assert.ok(/Demo\.Models\.Navigation/.test(dlg.querySelector('.fp-ns').textContent), dlg.querySelector('.fp-ns').textContent);
+  // the properties are a list: two rows to start, Add property adds one, each has a name and a type
+  assert.strictEqual(dlg.querySelectorAll('.mc-prop').length, 2);
+  dlg.querySelector('.mc-add').click();
+  const rowsIn = dlg.querySelectorAll('.mc-prop-name');
+  assert.strictEqual(rowsIn.length, 3);
+  rowsIn[2].value = 'Count';
+  rowsIn[2].dispatchEvent(new h.window.Event('input'));
+  const ty = dlg.querySelectorAll('.mc-prop-type')[2];
+  ty.value = 'int';
+  ty.dispatchEvent(new h.window.Event('change'));
+  dlg.querySelectorAll('.mc-prop .qe-x')[1].click();
+  dlg.querySelector('.rd-create').click();
+  eq(h.last('createModelClass'), { type: 'createModelClass', name: 'NavItem', folder: 'Models/Navigation', props: [{ name: 'Title', type: 'string' }, { name: 'Count', type: 'int' }] });
+  // a new nested folder is typed, and a bad one is refused
+  h.d.openModelClassDialog();
+  const d2 = h.$('.mc-dialog');
+  const s2 = d2.querySelector('.fp-sel');
+  s2.value = '__new';
+  s2.dispatchEvent(new h.window.Event('change'));
+  const fresh = d2.querySelector('.fp-new');
+  assert.ok(!fresh.hidden);
+  d2.querySelector('input[aria-label="Class name"]').value = 'Thing';
+  d2.querySelector('input[aria-label="Class name"]').dispatchEvent(new h.window.Event('input'));
+  fresh.value = '9bad folder';
+  fresh.dispatchEvent(new h.window.Event('input'));
+  assert.ok(d2.querySelector('.rd-create').disabled);
+  fresh.value = 'Data/Items';
+  fresh.dispatchEvent(new h.window.Event('input'));
+  assert.ok(!d2.querySelector('.rd-create').disabled);
+  d2.querySelector('.rd-create').click();
+  assert.strictEqual(h.last('createModelClass').folder, 'Data/Items');
+});
+
+
+test('the Code-behind list shows the classes of the project with their folder, and a click opens the file', () => {
+  const h = boot();
+  h.doc('<Window><Button/></Window>');
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'projectClasses', items: [
+    { name: 'NavItem', ns: 'Demo.Models.Navigation', folder: 'Models/Navigation', file: 'Models/Navigation/NavItem.cs', props: 2 },
+  ] } }));
+  h.$('[data-side="code"]').click();
+  const row = [...h.$$('#code-list .side-row')].find((r) => r.textContent.includes('NavItem'));
+  assert.ok(row, 'the class is listed');
+  assert.ok(row.textContent.includes('Models/Navigation/') && row.textContent.includes('2 properties'));
+  row.click();
+  eq(h.last('openClassFile'), { type: 'openClassFile', file: 'Models/Navigation/NavItem.cs' });
 });

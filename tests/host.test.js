@@ -470,7 +470,7 @@ test('addProperty rejects a bad name, a duplicate member and a view without code
   assert.strictEqual(await p.addProperty(doc, '2Bad', 'string'), false);
   assert.strictEqual(await p.addProperty(doc, 'Title2', 'string'), false, 'Title2 already exists');
   assert.strictEqual(await p.addProperty(doc, 'Count', 'int'), false, 'Count already exists');
-  assert.strictEqual(await p.addProperty(doc, 'Thing', 'List<int>'), false, 'generic types are not written yet');
+  assert.strictEqual(await p.addProperty(doc, 'Thing', 'Dictionary<string, int>'), false, 'only generic collections are written');
   assert.strictEqual(csDoc.getText(), before, 'nothing is written when it fails');
   assert.ok(p.toasts.some((t) => t.includes('already has a member called Title2')));
   // a view with no x:Class cannot take a property
@@ -648,4 +648,97 @@ test('exposeProperty adds the styled property with the current value and binds t
   assert.strictEqual(await p.exposeProperty(doc, '0', 'PlaceholderText', 'Other', 'string', true), false);
   assert.strictEqual(csDoc.text, before);
   fake.workspace.textDocuments = [];
+});
+
+function appFile(dir) {
+  const app = path.join(dir, 'App.axaml');
+  fs.writeFileSync(app, '<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="Demo.App">\n  <Application.Styles>\n    <FluentTheme />\n  </Application.Styles>\n</Application>\n');
+  return makeDoc(app, fs.readFileSync(app, 'utf8'));
+}
+
+test('Move into class: the values leave the control and go into the class in App.axaml', async () => {
+  const { dir, file } = project();
+  const appDoc = appFile(dir);
+  const doc = makeDoc(file, '<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="Demo.MainWindow">\n  <Button Content="Add" Classes="primary" Background="#6C8CFF" CornerRadius="10"/>\n</Window>\n');
+  fake.workspace.textDocuments = [doc, appDoc];
+  const p = provider();
+  assert.strictEqual(await p.moveToClass(doc, { path: '0', cls: 'primary', props: ['Background', 'CornerRadius'], source: 'App.axaml' }), true);
+  assert.match(doc.text, /<Button Content="Add" Classes="primary"\/>/);
+  assert.match(appDoc.text, /Selector="Button.primary"[\s\S]*Background" Value="#6C8CFF"[\s\S]*CornerRadius" Value="10"/);
+});
+
+test('Move into class in a component keeps the class in the component, even with no Styles block yet', async () => {
+  const { dir } = project();
+  const appDoc = appFile(dir);
+  const file = path.join(dir, 'SearchBar.axaml');
+  const text = '<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="Demo.SearchBar">\n  <StackPanel>\n    <TextBox Classes="input" Background="#FF0000" BorderBrush="#00FF00"/>\n    <Button Content="Go" Background="#123456"/>\n  </StackPanel>\n</UserControl>\n';
+  fs.writeFileSync(file, text);
+  const doc = makeDoc(file, text);
+  fake.workspace.textDocuments = [doc, appDoc];
+  const p = provider();
+  assert.strictEqual(await p.moveToClass(doc, { path: '0.0', cls: 'input', props: ['Background', 'BorderBrush'], source: 'SearchBar.axaml' }), true);
+  assert.ok(!/Selector="TextBox.input"/.test(appDoc.text), 'nothing in App.axaml');
+  assert.match(doc.text, /<UserControl.Styles>[\s\S]*Selector="TextBox.input"[\s\S]*Background" Value="#FF0000"[\s\S]*BorderBrush" Value="#00FF00"/);
+  assert.match(doc.text, /<TextBox Classes="input"\/>/, 'the values left the TextBox');
+  assert.match(doc.text, /<Button Content="Go" Background="#123456"\/>/, 'and nothing else changed');
+});
+
+test('createItemTemplate with no item type adds a blank DataTemplate without x:DataType or bindings', async () => {
+  const { file, axaml } = project();
+  const doc = makeDoc(file, axaml);
+  await provider().createItemTemplate(doc, '0', '');
+  const t = doc.text;
+  assert.match(t, /<ListBox\.ItemTemplate>/);
+  assert.match(t, /<DataTemplate>/);
+  assert.ok(!/x:DataType|Binding \./.test(t), t);
+  assert.match(t, /<TextBlock Text="Item" \/>/);
+  assert.deepStrictEqual(require('../out/axaml/parser').parseAxaml(t).errors, [], t);
+});
+
+test('addProperty accepts a generic collection: a read-only property that starts empty, with its using', async () => {
+  const { dir, file, axaml } = project();
+  const cs = path.join(dir, 'MainWindow.axaml.cs');
+  const doc = makeDoc(file, axaml);
+  const csDoc = makeDoc(cs, fs.readFileSync(cs, 'utf8'));
+  fake.workspace.textDocuments = [csDoc];
+  const p = provider();
+  assert.strictEqual(await p.addProperty(doc, 'NavItems', 'ObservableCollection<NavItem>'), true, p.toasts.join(' | '));
+  const src = csDoc.getText();
+  assert.match(src, /public ObservableCollection<NavItem> NavItems \{ get; \} = new\(\);/);
+  assert.match(src, /using System\.Collections\.ObjectModel;/);
+  assert.ok(!/_navItems|NotifyPropertyChanged\(nameof\(NavItems\)\)/.test(src), 'no backing field or notification for a collection');
+  // other generics and junk are still refused
+  assert.strictEqual(await p.addProperty(doc, 'Bad', 'Dictionary<string, int>'), false);
+  assert.strictEqual(await p.addProperty(doc, 'Bad2', 'List<>'), false);
+});
+
+
+test('a data class is created in a nested folder, with that folder namespace, and then found and imported', async () => {
+  const { dir, file, axaml } = project();
+  const cs = path.join(dir, 'MainWindow.axaml.cs');
+  const doc = makeDoc(file, axaml);
+  const csDoc = makeDoc(cs, fs.readFileSync(cs, 'utf8'));
+  fake.workspace.textDocuments = [csDoc];
+  const p = provider();
+  p.refreshBindables = () => {};
+  assert.strictEqual(await p.addModelClass(doc, { name: 'NavItem', folder: 'Models/Navigation', props: [{ name: 'Title', type: 'string' }, { name: 'Icon', type: 'string' }, { name: 'Count', type: 'int' }] }), true, p.toasts.join(' | '));
+  const written = fs.readFileSync(path.join(dir, 'Models', 'Navigation', 'NavItem.cs'), 'utf8');
+  assert.match(written, /namespace Demo\.Models\.Navigation;/);
+  assert.match(written, /public class NavItem/);
+  assert.match(written, /public string Title/);
+  assert.match(written, /public int Count/);
+  assert.strictEqual(await p.addModelClass(doc, { name: 'NavItem', folder: 'Other' }), false, 'a class with that name exists');
+  const listed = p.projectClassList(doc).find((c) => c.name === 'NavItem');
+  assert.ok(listed && listed.folder === 'Models/Navigation' && listed.ns === 'Demo.Models.Navigation' && listed.props === 3, JSON.stringify(listed));
+  assert.strictEqual(await p.addModelClass(doc, { name: 'Dup', folder: '', props: [{ name: 'A', type: 'string' }, { name: 'A', type: 'int' }] }), false, 'a property twice');
+  assert.strictEqual(await p.addModelClass(doc, { name: 'class', folder: '' }), false);
+  assert.strictEqual(await p.addModelClass(doc, { name: 'Thing', folder: '../out' }), false);
+  // a property typed with it: the code-behind gets the using of the folder namespace
+  assert.strictEqual(await p.addProperty(doc, 'NavItems', 'ObservableCollection<NavItem>'), true, p.toasts.join(' | '));
+  assert.match(csDoc.getText(), /using Demo\.Models\.Navigation;/);
+  assert.match(csDoc.getText(), /ObservableCollection<NavItem> NavItems/);
+  // an item template for it: found in the folder, x:DataType with the right xmlns
+  fake.workspace.textDocuments = [csDoc];
+  const ok = await p.createItemTemplate(doc, '0', 'NavItem', 'Title');
+  assert.ok(/Demo\.Models\.Navigation/.test(doc.getText()), p.toasts.join(' | ') + doc.getText());
 });

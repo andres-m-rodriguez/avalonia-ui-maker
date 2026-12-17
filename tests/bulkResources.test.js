@@ -55,7 +55,7 @@ test('type a name and a value, press Add color, and it joins the list', () => {
   assert.strictEqual(h.$('.bk-name-input').value, '', 'the form is ready for the next one');
   addOne(h, 'Surface', 'red');
   assert.strictEqual(h.$$('.bk-row').length, 2);
-  assert.strictEqual(h.$('.bk-create').textContent, 'Create 2');
+  assert.strictEqual(h.$('.bk-create').textContent, 'Create');
   h.$('.bk-create').click();
   const m = h.last('addResources');
   assert.strictEqual(m.kind, 'brush');

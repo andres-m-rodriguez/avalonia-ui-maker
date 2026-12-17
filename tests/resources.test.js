@@ -47,7 +47,7 @@ test('the number, thickness and colour kinds write their own element', () => {
 
 test('a style class adds a class selector to Application.Styles', () => {
   const r = addResourceToApp(APP, { kind: 'styleClass', control: 'Button', cls: 'primary', property: 'Background', value: '#2D6CDF' });
-  assert.ok(r.text.includes('<Style Selector="Button.primary"><Setter Property="Background" Value="#2D6CDF" /></Style>'));
+  assert.ok(/<Style Selector="Button\.primary">\r?\n\s+<Setter Property="Background" Value="#2D6CDF" \/>\r?\n\s+<\/Style>/.test(r.text), 'a new rule, its setter on its own line');
   assert.strictEqual(parseAxaml(r.text).errors.length, 0);
 });
 
@@ -157,7 +157,7 @@ test('deleting a style class removes its rule, its states and their template par
 
 test('a control style adds a type selector', () => {
   const r = addResourceToApp(APP, { kind: 'styleType', control: 'TextBlock', property: 'FontSize', value: '14' });
-  assert.ok(r.text.includes('<Style Selector="TextBlock"><Setter Property="FontSize" Value="14" /></Style>'));
+  assert.ok(/<Style Selector="TextBlock">\r?\n\s+<Setter Property="FontSize" Value="14" \/>\r?\n\s+<\/Style>/.test(r.text), 'a new rule, its setter on its own line');
 });
 
 test('invalid input is refused with a reason', () => {
@@ -317,4 +317,33 @@ test('a TextBox class can drop the default look and keeps its text parts', () =>
   assert.doesNotMatch(t, /PART_BorderElement/);
   const back = BR.setBareLook(t, 'TextBox.search', false).text;
   assert.doesNotMatch(back, /Template|MinHeight|MinWidth/);
+});
+
+test('setManySetters pastes several setters into a rule, made when missing, keeping its other setters', () => {
+  const { setManySetters } = require('../out/axaml/resources');
+  const app = '<Application xmlns="https://github.com/avaloniaui">\n  <Application.Styles>\n    <Style Selector="Border.box:focus-within">\n      <Setter Property="Padding" Value="4" />\n      <Setter Property="Background" Value="Red" />\n    </Style>\n  </Application.Styles>\n</Application>\n';
+  const r = setManySetters(app, 'Border.box:focus-within', [{ property: 'Background', value: '#FFF5F0' }, { property: 'BorderBrush', value: '#D97757' }]);
+  assert.match(r.text, /Padding" Value="4"/);
+  assert.match(r.text, /Background" Value="#FFF5F0"/);
+  assert.ok(!/Value="Red"/.test(r.text));
+  assert.match(r.text, /BorderBrush" Value="#D97757"/);
+  const made = setManySetters(app, 'Border.box:pointerover', [{ property: 'Opacity', value: '0.8' }]);
+  assert.match(made.text, /Selector="Border.box:pointerover"[\s\S]*Opacity" Value="0.8"/);
+  assert.ok(setManySetters(app, 'Border.box', []).error);
+});
+
+test('setListItemsBare writes a transparent highlight for each state of ListBox.class ListBoxItem, and takes it away again', () => {
+  const { setListItemsBare } = require('../out/axaml/resources');
+  const app = '<Application xmlns="https://github.com/avaloniaui"><Application.Styles><FluentTheme /></Application.Styles></Application>';
+  const on = setListItemsBare(app, 'ListBox.nav', true);
+  assert.ok(on.text, on.error);
+  for (const st of [':pointerover', ':pressed', ':selected', ':selected:pointerover', ':selected:pressed', ':selected:focus']) {
+    assert.ok(on.text.includes('Selector="ListBox.nav ListBoxItem' + st + ' /template/ ContentPresenter#PART_ContentPresenter"'), st);
+  }
+  assert.deepStrictEqual(parseAxaml(on.text).errors, [], on.text);
+  assert.ok(/Property="Background" Value="Transparent"/.test(on.text));
+  const off = setListItemsBare(on.text, 'ListBox.nav', false);
+  assert.ok(!/ListBoxItem/.test(off.text), off.text);
+  assert.deepStrictEqual(parseAxaml(off.text).errors, [], off.text);
+  assert.ok(setListItemsBare(app, 'Button.nav', true).error, 'only a ListBox class');
 });

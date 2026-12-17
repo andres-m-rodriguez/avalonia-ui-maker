@@ -8,6 +8,7 @@ import {
   ParseResult,
   contentChildren,
   directText,
+  encodeAttr,
   getAttr,
   isPropertyElement,
   localName,
@@ -17,7 +18,7 @@ import {
   pathFromString,
   pathToString,
 } from './parser';
-import { TextEdit, applyEdits, collectNames, duplicateNode, insertChild, moveNode, nodeSnippet, removeAttr, removeNode, setAttr, setAttrs, setText, isAncestor } from './edit';
+import { TextEdit, applyEdits, collectNames, duplicateNode, indentUnit, insertChild, moveNode, nodeSnippet, removeAttr, removeNode, setAttr, setAttrs, setText, isAncestor } from './edit';
 import { controlDef, snippetFor } from './catalog';
 import { nsPrefixFor } from './projectControls';
 import { Gradient, gradientOfProperty } from './gradient';
@@ -75,10 +76,58 @@ function defsFromPropertyElement(node: AxamlNode, prop: 'RowDefinitions' | 'Colu
 /** Controls with a second slot written as a property element beside their content: the property that holds it. */
 export const PANE_PROPERTY: Record<string, string> = { SplitView: 'Pane', DrawerPage: 'Drawer' };
 
+const TOP_BAR_RESOURCE = 'NavigationControlNavBarBackground';
+const TOP_BAR_PROP = 'TopBarBackground';
+
+function resourceContainer(node: AxamlNode): AxamlNode | undefined {
+  const holder = node.children.find((c) => localName(c.name) === `${localName(node.name)}.Resources`);
+  if (!holder) return undefined;
+  return holder.children.find((c) => localName(c.name) === 'ResourceDictionary') ?? holder;
+}
+
+function keyedResource(node: AxamlNode, key: string): AxamlNode | undefined {
+  return node.children.find((c) => getAttr(c, 'x:Key')?.value === key);
+}
+
+function resourceValue(node: AxamlNode, key: string): string | undefined {
+  for (let cur: AxamlNode | null = node; cur; cur = cur.parent) {
+    const container = resourceContainer(cur);
+    const res = container ? keyedResource(container, key) : undefined;
+    if (!res) continue;
+    const value = getAttr(res, 'Color')?.value ?? getAttr(res, 'Brush')?.value ?? getAttr(res, 'Value')?.value ?? directText(res);
+    return value || localName(res.name);
+  }
+  return undefined;
+}
+
+function topBarBrushSnippet(text: string, value: string): string {
+  const decl = /xmlns:x=/.test(text) ? '' : ' xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"';
+  return `<SolidColorBrush${decl} x:Key="${TOP_BAR_RESOURCE}" Color="${encodeAttr(value.trim())}" />`;
+}
+
+function setTopBarResource(text: string, node: AxamlNode, value: string | null): TextEdit[] {
+  const container = resourceContainer(node);
+  const existing = container ? keyedResource(container, TOP_BAR_RESOURCE) : undefined;
+  if (existing) {
+    if (value === null) return removeNode(text, existing);
+    return [{ start: existing.start, end: existing.end, text: topBarBrushSnippet(text, value) }];
+  }
+  if (value === null) return [];
+  const item = topBarBrushSnippet(text, value);
+  if (container) return insertChild(text, container, item);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const holder = `<${node.name}.Resources>${eol}${indentUnit(text)}${item}${eol}</${node.name}.Resources>`;
+  return insertChild(text, node, holder, 0);
+}
+
 export function toWebviewTree(node: AxamlNode): WNode {
   const attrs: Record<string, string> = {};
   for (const a of node.attrs) attrs[a.name] = a.value;
   if (attrs['Name'] === undefined && attrs['x:Name'] !== undefined) attrs['Name'] = attrs['x:Name'];
+  if (localName(node.name) === 'DrawerPage') {
+    const topBar = resourceValue(node, TOP_BAR_RESOURCE);
+    if (topBar !== undefined) attrs[TOP_BAR_PROP] = topBar;
+  }
   const locked: string[] = [];
   if (localName(node.name) === 'Grid') {
     for (const p of ['RowDefinitions', 'ColumnDefinitions'] as const) {
@@ -199,6 +248,11 @@ export function applyOp(text: string, parsed: ParseResult, op: Op): OpResult {
         const n = resolve(root, p);
         if (!n) continue;
         const own = { ...op.changes };
+        if (Object.prototype.hasOwnProperty.call(own, TOP_BAR_PROP) && localName(n.name) === 'DrawerPage') {
+          const topBar = own[TOP_BAR_PROP];
+          delete own[TOP_BAR_PROP];
+          edits.push(...setTopBarResource(text, n, topBar));
+        }
         // a property with a size rule keeps its every size value in a base Style
         if (rules.queries.length) edits.push(...baseRouting(text, root, n, own, rules));
         const changes: Record<string, string | null> = {};

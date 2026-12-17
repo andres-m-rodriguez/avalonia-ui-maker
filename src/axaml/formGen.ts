@@ -168,6 +168,8 @@ export interface FormSpec {
   name: string;
   /** Namespace of the new view. */
   ns: string;
+  /** Folder of the project the view is written to (empty: beside the page that asked). */
+  folder?: string;
   model: { name: string; ns: string };
   title: string;
   columns: 1 | 2;

@@ -265,7 +265,7 @@ function editStyleRuleOnly(text: string, selector: string, property: string, val
   const style = findStyles(root, selector)[0];
   if (!style) {
     if (!v) return { text };
-    const snippet = `<Style Selector="${xmlAttr(selector)}"><Setter Property="${property}" Value="${xmlAttr(v)}" /></Style>`;
+    const snippet = `<Style Selector="${xmlAttr(selector)}">\n${indentUnit(text)}<Setter Property="${property}" Value="${xmlAttr(v)}" />\n</Style>`;
     // a state rule (Button.primary:pointerover) goes right after the class's other rules, so they read together
     const family = familyAnchor(root, selector);
     if (family && family.parent) {
@@ -336,8 +336,14 @@ function bareTemplate(type: string, unit: string): string {
       u2 + unit + '<ScrollViewer Name="PART_ScrollViewer" HorizontalScrollBarVisibility="{TemplateBinding (ScrollViewer.HorizontalScrollBarVisibility)}" VerticalScrollBarVisibility="{TemplateBinding (ScrollViewer.VerticalScrollBarVisibility)}">',
       u2 + u2 + '<Panel>',
       u2 + u2 + unit + '<TextBlock Text="{TemplateBinding PlaceholderText}" Foreground="{TemplateBinding PlaceholderForeground}" IsVisible="{TemplateBinding Text, Converter={x:Static StringConverters.IsNullOrEmpty}}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />',
-      u2 + u2 + unit + '<TextPresenter Name="PART_TextPresenter" Text="{TemplateBinding Text, Mode=TwoWay}" ' + tb(['CaretIndex', 'SelectionStart', 'SelectionEnd', 'TextAlignment', 'TextWrapping', 'LineHeight', 'PasswordChar', 'RevealPassword', 'SelectionBrush', 'SelectionForegroundBrush', 'CaretBrush']) + ' HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />',
+      u2 + u2 + unit + '<TextPresenter Name="PART_TextPresenter" Text="{TemplateBinding Text, Mode=TwoWay}" ' + tb(['CaretBlinkInterval', 'CaretIndex', 'SelectionStart', 'SelectionEnd', 'TextAlignment', 'TextWrapping', 'LineHeight', 'LetterSpacing', 'PasswordChar', 'RevealPassword', 'SelectionBrush', 'SelectionForegroundBrush', 'CaretBrush']) + ' HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />',
       u2 + u2 + '</Panel>',
+      // as in the Fluent template: the text cursor over the whole field, not only over the text
+      u2 + u2 + '<ScrollViewer.Styles>',
+      u2 + u2 + unit + '<Style Selector="ScrollContentPresenter#PART_ContentPresenter">',
+      u2 + u2 + u2 + '<Setter Property="Cursor" Value="IBeam" />',
+      u2 + u2 + unit + '</Style>',
+      u2 + u2 + '</ScrollViewer.Styles>',
       u2 + unit + '</ScrollViewer>',
       u2 + '</Border>',
       unit + '</ControlTemplate>',
@@ -361,6 +367,26 @@ function bareTemplate(type: string, unit: string): string {
  * nothing. Values the class already sets are kept. Its own state rules (Button.plain:pointerover) still work, since
  * the presenter takes the control's values. Restoring takes the template out and the starting values it added.
  */
+/** The states of a ListBoxItem the Fluent theme highlights, written for the items of one list class. */
+const LIST_ITEM_HIGHLIGHT = [':pointerover', ':pressed', ':selected', ':selected:pointerover', ':selected:pressed', ':selected:focus'];
+const listItemSelector = (listSelector: string, st: string) => listSelector + ' ListBoxItem' + st + ' /template/ ContentPresenter#PART_ContentPresenter';
+
+/**
+ * Drops (or restores) the theme highlight of the items of a ListBox class: a transparent Background for every state, on
+ * the presenter the theme draws it on. Items made from ItemsSource are covered, as the rule is scoped to the list.
+ */
+export function setListItemsBare(text: string, listSelector: string, bare: boolean): { text?: string; error?: string } {
+  if (!/^ListBox\.[\w-]+$/.test(listSelector.trim())) return { error: 'Only a class of a ListBox can drop the highlight of its items.' };
+  let out = text;
+  for (const st of LIST_ITEM_HIGHLIGHT) {
+    const sel = listItemSelector(listSelector.trim(), st);
+    const r = bare ? editStyleRuleOnly(out, sel, 'Background', 'Transparent') : removeStyleRule(out, sel);
+    if (r.error !== undefined && bare) return r;
+    if (r.text !== undefined) out = r.text;
+  }
+  return { text: out };
+}
+
 export function setBareLook(text: string, selector: string, bare: boolean): { text?: string; error?: string } {
   const type = /^([A-Za-z]\w*)/.exec(selector.trim())?.[1] ?? '';
   if (!BARE_TYPES.includes(type)) return { error: 'Only controls that show content can drop the default look: ' + BARE_TYPES.join(', ') + '.' };
@@ -445,10 +471,26 @@ export function editStyleRule(text: string, selector: string, property: string, 
     }
     const anchor = findStyles(root, selector)[0];
     if (!anchor || !anchor.parent) continue;
-    const snippet = `<Style Selector="${xmlAttr(part)}"><Setter Property="${property}" Value="${xmlAttr(v)}" /></Style>`;
+    const snippet = `<Style Selector="${xmlAttr(part)}">\n${indentUnit(out)}<Setter Property="${property}" Value="${xmlAttr(v)}" />\n</Style>`;
     out = applyEdits(out, insertChild(out, anchor.parent, snippet));
   }
   return { text: out };
+}
+
+/** Sets several properties on one rule (made when missing), in order: the setters of a copied state pasted into another. */
+export function setManySetters(text: string, selector: string, setters: Record<string, unknown>[]): { text?: string; error?: string } {
+  let cur = text;
+  let n = 0;
+  for (const s of setters) {
+    const property = String(s.property ?? '').trim();
+    const value = String(s.value ?? '');
+    if (!property || value === '') continue;
+    const res = editStyleRule(cur, selector, property, value);
+    if (res.error !== undefined || res.text === undefined) return res;
+    cur = res.text;
+    n++;
+  }
+  return n ? { text: cur } : { error: 'Nothing to paste.' };
 }
 /**
  * Removes a whole style class: every rule of the family, so Button.primary, its states (Button.primary:pointerover)

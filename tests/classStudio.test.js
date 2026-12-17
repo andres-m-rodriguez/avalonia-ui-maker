@@ -97,3 +97,23 @@ test('a tone that is missing is added, and a plain brush is split into Light and
   assert.strictEqual(removeResource(s.text, 'Plain').removed, 2);
   assert.deepStrictEqual(parseAxaml(s.text).errors, []);
 });
+
+test('easing a Background also eases it on the theme part a hover colour is painted on, and not for a bare class', () => {
+  const { setClassTransitions } = require('../out/axaml/classStudio');
+  const { editStyleRule, setBareLook } = require('../out/axaml/resources');
+  let app = '<Application xmlns="https://github.com/avaloniaui">\n  <Application.Styles>\n    <Style Selector="Button.icon">\n      <Setter Property="Background" Value="Transparent" />\n    </Style>\n  </Application.Styles>\n</Application>\n';
+  app = editStyleRule(app, 'Button.icon:pointerover', 'Background', '#14FFFFFF').text;
+  assert.match(app, /Button\.icon:pointerover \/template\/ ContentPresenter#PART_ContentPresenter/, 'the theme part gets the hover colour');
+  const rows = [{ property: 'Background', ms: 150, easing: 'CubicEaseOut' }];
+  const out = setClassTransitions(app, 'Button.icon', rows).text;
+  assert.match(out, /Selector="Button\.icon">[\s\S]*?BrushTransition Property="Background" Duration="0:0:0.15"/);
+  assert.match(out, /Selector="Button\.icon \/template\/ ContentPresenter#PART_ContentPresenter">[\s\S]*?BrushTransition Property="Background"/, 'and on the part, without the state');
+  // removing the rows takes them off both
+  const none = setClassTransitions(out, 'Button.icon', []).text;
+  assert.ok(!/BrushTransition/.test(none));
+  // a class with the look removed paints its own Background: no part rule
+  const bare = setBareLook(app.replace(/\s*<Style Selector="Button\.icon:pointerover \/template\/[\s\S]*?<\/Style>/, ''), 'Button.icon', true).text;
+  const b = setClassTransitions(bare, 'Button.icon', rows).text;
+  assert.ok(!/Button\.icon \/template\/ ContentPresenter#PART_ContentPresenter"/.test(b));
+  assert.match(b, /BrushTransition Property="Background"/);
+});

@@ -21,6 +21,10 @@ export interface ControlSpec {
   name: string;
   /** Namespace of the control, and of a new model. */
   ns: string;
+  /** Folder of the project the control is written to (empty: beside the page that asked). */
+  folder?: string;
+  /** Folder of a new model class (empty: the same as the control). */
+  modelFolder?: string;
   model: {
     mode: 'new' | 'existing' | 'none';
     /** Class name; for a new model it is written, for an existing one it is only referenced. */

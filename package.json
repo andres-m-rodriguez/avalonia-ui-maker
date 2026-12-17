@@ -306,10 +306,10 @@
           ],
           "enumDescriptions": [
             "Use the Windows accent color from Settings > Personalization > Colors (reopen the designer after changing it).",
-            "Use the designer's default blue."
+            "Use Fluent's default blue."
           ],
           "default": "default",
-          "description": "Accent color for the designer's buttons, rail and status bar."
+          "description": "Accent color of the controls drawn on the canvas (checked boxes, sliders, selected tabs), as the app will show them. The designer itself uses Anthropic orange."
         },
         "avaloniamaker.pagesReplaceTab": {
           "type": "boolean",

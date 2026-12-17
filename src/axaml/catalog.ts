@@ -522,6 +522,7 @@ export const CONTROLS: ControlDef[] = [
       P('DrawerFooterForeground', 'color', 'Brush', 'Text colour of the drawer footer.'),
       P('BackdropBrush', 'color', 'Brush', 'The shade over the page while an overlay drawer is open.'),
       P('Background', 'color', 'Brush', 'Background brush.'),
+      P('TopBarBackground', 'color', 'Brush', 'Background of the hamburger/top bar (sets NavigationControlNavBarBackground resource).'),
       ...PAGE_NAV_PROPS,
     ],
     events: [

@@ -10,6 +10,7 @@
   const S = {
     dctx: [],
     drawerPeek: new Set(), // DrawerPage paths opened in the designer only, to edit the drawer
+    drawerShut: new Set(), // DrawerPage paths open in the file (IsOpen) but closed in the designer, to see the page
     treeClosed: new Set(), // collapsed rows of the Controls tree
     treeFor: null,
     treeClosedKey: '',
@@ -237,7 +238,7 @@
       e.style.margin = `${m[1]}px ${m[2]}px ${m[3]}px ${m[0]}px`;
     }
     if (a.Opacity !== undefined && parseNum(a.Opacity) !== null) e.style.opacity = String(parseNum(a.Opacity));
-    if (/^false$/i.test(a.IsVisible || '')) e.classList.add('hidden-ctl');
+    if (/^false$/i.test(a.IsVisible || '') || (dpOpenCtx === false && String(a.IsVisible || '').replace(/\s/g, '') === WHEN_OPEN.replace(/\s/g, ''))) e.classList.add('hidden-ctl');
     if (/^false$/i.test(a.IsEnabled || '')) e.classList.add('disabled-ctl');
     if (a.ZIndex !== undefined && parseNum(a.ZIndex) !== null) {
       e.style.zIndex = String(parseNum(a.ZIndex));
@@ -1077,6 +1078,7 @@
     },
     TabbedPage(e, n) {
       e.classList.add('tabctl', 'tabbedpage', 'page');
+      applyBrush(e, 'background', n.attrs.Background);
       // Auto is Top on desktop, where the designer previews
       const place = n.attrs.TabPlacement && n.attrs.TabPlacement !== 'Auto' ? n.attrs.TabPlacement : 'Top';
       e.classList.add('tabs-' + place.toLowerCase());
@@ -1098,6 +1100,7 @@
     },
     CarouselPage(e, n) {
       e.classList.add('carouselpage', 'page');
+      applyBrush(e, 'background', n.attrs.Background);
       const sel = selectedPageIndex(n);
       const body = el('div', 'tabbody cp-body');
       if (n.children[sel]) body.appendChild(renderNode(n.children[sel], 'tab'));
@@ -1119,6 +1122,7 @@
     DrawerPage(e, n) {
       const a = n.attrs;
       e.classList.add('drawerpage', 'page');
+      applyBrush(e, 'background', a.Background);
       const place = (a.DrawerPlacement || 'Left').toLowerCase();
       e.classList.add('dp-' + place);
       const layout = a.DrawerLayoutBehavior || 'Overlay';
@@ -1126,7 +1130,8 @@
       const compact = /^Compact/.test(layout) && behavior !== 'Flyout';
       const overlay = behavior === 'Flyout' || /Overlay$/.test(layout);
       // open in the file, kept open by Locked, or opened in the designer with the menu button (not saved)
-      const open = behavior !== 'Disabled' && (/^true$/i.test(a.IsOpen || '') || behavior === 'Locked' || S.drawerPeek.has(n.path));
+      const fileOpen = /^true$/i.test(a.IsOpen || '');
+      const open = behavior !== 'Disabled' && (behavior === 'Locked' || (fileOpen && !S.drawerShut.has(n.path)) || S.drawerPeek.has(n.path));
       const vertical = place === 'top' || place === 'bottom';
       const len = open ? parseNum(a.DrawerLength) ?? 320 : compact ? parseNum(a.CompactDrawerLength) ?? 48 : 0;
       const content = el('div', 'dp-content lay-single');
@@ -1134,15 +1139,29 @@
       n.children.forEach((c) => content.appendChild(renderNode(c, 'single')));
       if (!n.children.length) content.appendChild(el('div', 'empty-hint', 'Drop the main page here'));
       contentAlign(content, n);
+      // as Avalonia draws it: a 48px bar over the page with the menu button, except when locked, disabled or compact
+      let toggleHost = null;
       if (behavior !== 'Locked' && behavior !== 'Disabled') {
+        if (!compact) {
+          content.classList.add('dp-has-bar');
+          toggleHost = el('div', 'dp-bar');
+          // real Avalonia bar (PART_TopBar) uses NavigationControlNavBarBackground resource, not DrawerPage.Background
+          const barRes = (S.resources || []).find((r) => r.key === 'NavigationControlNavBarBackground');
+          const barVal = a.TopBarBackground || (barRes ? (themedRes(barRes).value || barRes.value) : null);
+          if (barVal) applyBrush(toggleHost, 'background', barVal);
+          content.appendChild(toggleHost);
+        }
         const toggle = el('div', 'dp-toggle', a.DrawerIcon && !a.DrawerIcon.startsWith('{') ? a.DrawerIcon : '');
-        if (!toggle.textContent) toggle.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+        if (!toggle.textContent) toggle.innerHTML = '<svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true"><path d="M0 1h20M0 7h20M0 13h20" stroke="currentColor" stroke-width="1.5"/></svg>';
         toggle.title = open ? 'Close the drawer in the designer (the file keeps IsOpen as it is)' : 'Open the drawer in the designer to edit it (the file keeps IsOpen as it is)';
         toggle.dataset.drawer = n.path;
-        content.appendChild(toggle);
+        (toggleHost || content).appendChild(toggle);
       }
       if (open && overlay) {
-        const shade = el('div', 'dp-backdrop');
+        // a click on the shade closes the drawer, as it does in the app
+        const shade = el('div', 'dp-backdrop'); // no shade unless BackdropBrush is set, as in the app
+        shade.dataset.drawer = n.path;
+        shade.title = 'Close the drawer in the designer';
         if (a.BackdropBrush) applyBrush(shade, 'background', a.BackdropBrush);
         content.appendChild(shade);
       }
@@ -1152,20 +1171,23 @@
       else drawer.classList.add('dp-closed');
       if (open && overlay) drawer.classList.add('dp-overlay');
       applyBrush(drawer, 'background', a.DrawerBackground);
+
       const showText = open || !compact;
-      if (a.DrawerHeader && showText) {
-        const hd = el('div', 'dp-header', a.DrawerHeader);
+      if ((a.DrawerHeader || a.DrawerHeaderBackground || a.DrawerHeaderForeground) && showText) {
+        const hd = el('div', 'dp-header', a.DrawerHeader || '');
         applyBrush(hd, 'background', a.DrawerHeaderBackground);
         applyBrush(hd, 'color', a.DrawerHeaderForeground);
         drawer.appendChild(hd);
       }
       const body = el('div', 'dp-body lay-single');
       const kids = n.paneChildren || [];
-      kids.forEach((c) => body.appendChild(renderNode(c, 'single')));
+      const prevCtx = dpOpenCtx;
+      dpOpenCtx = open;
+      try { kids.forEach((c) => body.appendChild(renderNode(c, 'single'))); } finally { dpOpenCtx = prevCtx; }
       if (!kids.length && len > 0) body.appendChild(el('div', 'empty-hint', open ? 'Drawer (drop here)' : ''));
       drawer.appendChild(body);
-      if (a.DrawerFooter && showText) {
-        const ft = el('div', 'dp-footer', a.DrawerFooter);
+      if ((a.DrawerFooter || a.DrawerFooterBackground || a.DrawerFooterForeground) && showText) {
+        const ft = el('div', 'dp-footer', a.DrawerFooter || '');
         applyBrush(ft, 'background', a.DrawerFooterBackground);
         applyBrush(ft, 'color', a.DrawerFooterForeground);
         drawer.appendChild(ft);
@@ -1800,13 +1822,15 @@
     if (S.template) return renderTemplateSurface(root);
     const [w, h] = designSize(root);
     const frame = el('div', 'win ' + (root.local === 'Window' ? 'is-window' : 'is-control'));
+    const client = el('div', 'client lay-single ctl t-' + root.local);
+    // the root's own classes and type styles apply to it too (Window.shell sets the Background of the window)
+    const ra = styledNode(root, client).attrs;
     frame.dataset.path = root.path;
     frame.dataset.kind = 'single';
     if (root.local === 'Window') {
       const tb = el('div', 'titlebar');
-      tb.appendChild(el('span', 'title', root.attrs.Title || ''));
+      tb.appendChild(el('span', 'title', ra.Title || ''));
       const btns = el('span', 'tbtns');
-      const ra = root.attrs;
       const noResize = /^false$/i.test(ra.CanResize || '') || ra.ResizeMode === 'NoResize';
       const mkBtn = (glyphText, off) => { const b = el('span', 'tbtn' + (off ? ' off' : ''), glyphText); btns.appendChild(b); };
       mkBtn('—', /^false$/i.test(ra.CanMinimize || ''));
@@ -1836,16 +1860,15 @@
     frame.dataset.chromeH = String(2 + barH);
     frame.style.width = w + 2 + 'px';
     frame.style.height = h + 2 + barH + 'px';
-    const client = el('div', 'client lay-single ctl t-' + root.local);
     client.dataset.path = root.path;
     client.dataset.kind = 'single';
     client.dataset.root = '1';
-    applyBrush(client, 'background', root.attrs.Background);
-    if (S.comp) compRootLook(client, root);
-    if (root.attrs.Padding !== undefined) { const p = parseThickness(root.attrs.Padding); client.style.padding = `${p[1]}px ${p[2]}px ${p[3]}px ${p[0]}px`; }
-    if (root.attrs.Foreground) applyBrush(client, 'color', root.attrs.Foreground);
-    if (root.attrs.FontSize && parseNum(root.attrs.FontSize) !== null) client.style.fontSize = parseNum(root.attrs.FontSize) + 'px';
-    if (root.attrs.FontFamily) { const fc = fontCss(root.attrs.FontFamily); if (fc) client.style.fontFamily = fc; }
+    applyBrush(client, 'background', ra.Background);
+    if (S.comp) compRootLook(client, Object.assign({}, root, { attrs: ra }));
+    if (ra.Padding !== undefined) { const p = parseThickness(ra.Padding); client.style.padding = `${p[1]}px ${p[2]}px ${p[3]}px ${p[0]}px`; }
+    if (ra.Foreground) applyBrush(client, 'color', ra.Foreground);
+    if (ra.FontSize && parseNum(ra.FontSize) !== null) client.style.fontSize = parseNum(ra.FontSize) + 'px';
+    if (ra.FontFamily) { const fc = fontCss(ra.FontFamily); if (fc) client.style.fontFamily = fc; }
     S.dctx = root.designData ? [root.designData] : [];
     S.inlineDepth = 0;
     S.ctlRoot = null;
@@ -1858,8 +1881,8 @@
     } else for (const c of root.children) client.appendChild(renderNode(c, 'single'));
     textFallback(client, root);
     contentAlign(client, root);
-    if (root.attrs.FlowDirection === 'RightToLeft') client.style.direction = 'rtl';
-    if (root.attrs.LetterSpacing !== undefined && parseNum(root.attrs.LetterSpacing) !== null) client.style.letterSpacing = parseNum(root.attrs.LetterSpacing) + 'px';
+    if (ra.FlowDirection === 'RightToLeft') client.style.direction = 'rtl';
+    if (ra.LetterSpacing !== undefined && parseNum(ra.LetterSpacing) !== null) client.style.letterSpacing = parseNum(ra.LetterSpacing) + 'px';
     frame.appendChild(client);
     // window resize grips
     ['e', 's', 'se'].forEach((d) => {
@@ -1867,6 +1890,28 @@
       g.dataset.grip = d;
       frame.appendChild(g);
     });
+    // a drawer opened or closed in the designer only: said outside the page, so nothing is drawn that the app has not
+    const peeks = [];
+    walk(root, (n) => {
+      if (n.local !== 'DrawerPage') return;
+      const fileOpen = /^true$/i.test(n.attrs.IsOpen || '');
+      if (S.drawerPeek.has(n.path)) peeks.push([n, 'Drawer opened in the designer', 'Close']);
+      else if (fileOpen && S.drawerShut.has(n.path)) peeks.push([n, 'Drawer closed in the designer (IsOpen is True)', 'Show it']);
+    });
+    if (peeks.length) {
+      const bar = el('div', 'win-peek');
+      for (const [n, text, act] of peeks) {
+        const chip = el('div', 'win-peek-chip');
+        chip.appendChild(el('span', 'win-peek-text', text));
+        const b = el('button', 'win-peek-btn', act);
+        b.type = 'button';
+        b.dataset.drawer = n.path;
+        b.title = act === 'Close' ? 'Close the drawer again; the file does not change' : 'Show the drawer open, as the file has it';
+        chip.appendChild(b);
+        bar.appendChild(chip);
+      }
+      frame.appendChild(bar);
+    }
     surfaceInner.appendChild(frame);
     windowFrame = frame;
     fitViewboxes(frame);
@@ -2672,8 +2717,29 @@
   }
 
   // ------------------------------------------------------------------ selection
+  /** Whether the designer draws this DrawerPage's drawer open: the file, Locked, or opened with the menu button. */
+  function drawerShown(n) {
+    const behavior = n.attrs.DrawerBehavior || 'Auto';
+    if (behavior === 'Disabled') return false;
+    if (behavior === 'Locked' || S.drawerPeek.has(n.path)) return true;
+    return /^true$/i.test(n.attrs.IsOpen || '') && !S.drawerShut.has(n.path);
+  }
+  /** A control inside a closed drawer is not on the canvas: selecting it (from the tree, a crumb) opens that drawer. */
+  function openDrawersFor(paths) {
+    let opened = false;
+    for (const p of paths) {
+      for (let c = findByPath(S.tree, p), par = c ? parentOf(c.path) : null; c && par; c = par, par = parentOf(c.path)) {
+        if (par.local !== 'DrawerPage' || !(par.paneChildren || []).includes(c) || drawerShown(par)) continue;
+        S.drawerShut.delete(par.path);
+        if (!drawerShown(par)) S.drawerPeek.add(par.path);
+        opened = true;
+      }
+    }
+    return opened;
+  }
   function setSelection(paths, opts) {
     S.selection = paths.filter((p) => pathIndex.has(p));
+    if (openDrawersFor(S.selection)) renderSurface();
     updateOverlay();
     refreshProps();
     refreshOutline();
@@ -2745,7 +2811,7 @@
         if (rootClient) return resolveContainer(rootClient);
         continue;
       }
-      const r = resolveContainer(c);
+      const r = resolveContainer(c, t);
       if (r) return r;
     }
     return null;
@@ -2755,9 +2821,11 @@
   const LAYOUT_SINGLE = new Set(['DataTemplate', 'Border', 'ScrollViewer', 'Viewbox', 'Expander', 'TabItem', 'Window', 'UserControl', 'Page', 'ContentPage', 'NavigationPage']);
 
   /** From an element, walk up until something that can take dropped children. */
-  function resolveContainer(c) {
+  function resolveContainer(c, hit) {
     let cur = c;
-    const slotEl = c && c.closest ? c.closest('[data-slot]') : null;
+    // the slot is read at the pointer: an empty drawer has no control of its own, so c is the DrawerPage itself
+    let slotEl = hit && hit.closest ? hit.closest('[data-slot]') : null;
+    if (!slotEl || !c.contains(slotEl)) slotEl = c && c.closest ? c.closest('[data-slot]') : null;
     const slot = slotEl ? slotEl.dataset.slot : null;
     while (cur && cur !== surfaceInner) {
       if (cur.dataset && cur.dataset.path !== undefined && !cur.classList.contains('win')) {
@@ -3089,8 +3157,15 @@
     const outer = bs && bs.outer;
     const has = S.template && bs && ((bs.members && bs.members.length) || (bs.methods && bs.methods.length) || outer);
     box.style.display = S.template && has ? 'block' : 'none';
+    // the Data tab exists where there is data to bind: it opens when an item template does, and the Toolbox stays only tools
+    const dataBtn = document.querySelector('#rail .rail-btn[data-side="data"]');
+    const showData = !!(S.template && has);
+    if (dataBtn) dataBtn.hidden = !showData;
+    if (showData && !S.dataTabSeen) setSide('data');
+    if (!showData && S.side === 'data') setSide('toolbox');
+    S.dataTabSeen = showData;
     if (!S.template || !has) return;
-    $('#fields-title').textContent = 'Data';
+    $('#fields-title').textContent = 'Fields';
     host.appendChild(scopeHead('ITEM', bs.className, 'this row'));
     for (const m of bs.members) {
       const row = el('div', 'tb-item field-item');
@@ -3250,10 +3325,15 @@
       return startFrameMove(ev);
     }
     // the menu button of a DrawerPage opens the drawer in the designer only, so it can be edited
-    const dtog = ev.target.closest ? ev.target.closest('.dp-toggle') : null;
+    const dtog = ev.target.closest ? ev.target.closest('.dp-toggle, .win-peek-btn, .dp-backdrop') : null;
     if (dtog) {
       const p = dtog.dataset.drawer;
-      if (S.drawerPeek.has(p)) S.drawerPeek.delete(p);
+      const n = findByPath(S.tree, p);
+      const fileOpen = !!n && /^true$/i.test(n.attrs.IsOpen || '');
+      const isOpen = S.drawerPeek.has(p) || (fileOpen && !S.drawerShut.has(p));
+      // the menu button and the designer tag switch it; a click on the shade only closes, as in the app
+      if (dtog.classList.contains('dp-backdrop') || isOpen) { S.drawerPeek.delete(p); if (fileOpen) S.drawerShut.add(p); }
+      else if (fileOpen) S.drawerShut.delete(p);
       else S.drawerPeek.add(p);
       ev.preventDefault();
       renderSurface();
@@ -3672,6 +3752,8 @@
       if (par) { setSelection(par.children.map((c) => c.path)); ev.preventDefault(); }
     } else if (ev.key === 'Escape') {
       hideContextMenu();
+      // a drawer opened in the designer closes first
+      if (S.drawerPeek.size) { S.drawerPeek.clear(); renderSurface(); return; }
       setSelection([]);
     } else if (ev.key.startsWith('Arrow') && sel.length) {
       nudge(sel, ev);
@@ -3739,10 +3821,19 @@
     if (m) m.classList.remove('show');
   }
   // ------------------------------------------------------------------ page bar
+  /** The serif title of the top bar: the project, else the file being designed. */
+  function setTopTitle() {
+    const t = $('#top-title');
+    if (!t) return;
+    const name = (S.pages && S.pages.project) || (S.file || '').replace(/\.axaml$/i, '');
+    t.textContent = name;
+    t.hidden = !name;
+  }
   /** Tabs for every Window and UserControl of the project; the current file is highlighted. */
   function buildPageBar() {
     const bar = $('#pagebar');
     if (!bar) return;
+    setTopTitle();
     const tabs = $('#pagetabs');
     tabs.textContent = '';
     const info = S.pages;
@@ -3921,6 +4012,7 @@
     const isRoot = n === S.tree;
     const items = [];
     items.push(...compMenuItems(n));
+    if (isRoot) items.push({ label: 'View code', hint: 'the AXAML beside the designer', run: () => vscode.postMessage({ type: 'openCode' }) }, '-');
     const sel = nodes.filter((x) => x !== S.tree);
     items.push({ label: 'Cut', hint: 'Ctrl+X', disabled: !sel.length, run: () => vscode.postMessage({ type: 'copy', paths: sel.map((x) => x.path), cut: true }) });
     items.push({ label: 'Copy', hint: 'Ctrl+C', disabled: !sel.length, run: () => vscode.postMessage({ type: 'copy', paths: sel.map((x) => x.path), cut: false }) });
@@ -3980,6 +4072,7 @@
       const mem = bound ? memberFor(bound.path) : null;
       if (n.propElements && n.propElements.includes('ItemTemplate')) items.push({ label: 'Edit Item Template...', run: () => vscode.postMessage({ type: 'openTemplate', path: n.path }) });
       else if (mem && mem.kind === 'collection' && mem.itemType) items.push({ label: 'Create Item Template...', run: () => vscode.postMessage({ type: 'createItemTemplate', path: n.path, itemType: mem.itemType, edit: true }) });
+      else items.push({ label: 'Create Item Template...', run: () => vscode.postMessage({ type: 'createItemTemplate', path: n.path, itemType: '', edit: true }) });
     }
     items.push({ label: 'Wire Default Event', hint: 'Enter / dbl-click', run: () => wireDefaultEvent(n) });
     items.push({ label: 'Properties', run: () => { setTab('props'); } });
@@ -4266,6 +4359,9 @@
     nameIn.type = 'text';
     nameIn.spellcheck = false;
     nameWrap.appendChild(nameIn);
+    const formFolder = folderPicker('(beside this page)', '');
+    formFolder.wrap.classList.add('fp-inline');
+    nameWrap.appendChild(formFolder.wrap);
     const warn = el('span', 'fm-warn');
     const cancel = el('button', 'pg-btn', 'Cancel');
     cancel.addEventListener('click', close);
@@ -4279,7 +4375,7 @@
     const pageNames = () => new Set(((S.pages && S.pages.items) || []).map((p) => p.name));
     const uniqueName = (base) => { const used = pageNames(); let n = base, i = 2; while (used.has(n)) n = base + i++; return n; };
     const nameProblem = () => {
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return 'Use a valid C# class name.';
+      { const kp = csNameProblem(name, 'Profile'); if (kp) return kp; }
       if (pageNames().has(name)) return name + '.axaml already exists.';
       return '';
     };
@@ -4420,7 +4516,8 @@
     const submit = () => {
       if (go.disabled) return;
       const fields = chosen().map((r) => ({ member: r.member, label: r.label.trim() || r.member, kind: r.kind, required: r.required, span: r.span, placeholder: r.placeholder || '' }));
-      const msg = { type: 'createForm', model: { name: cur.name, ns: cur.ns }, name, title: title.trim(), columns: cols, buttons, fields };
+      if (formFolder.problem()) return;
+      const msg = { type: 'createForm', model: { name: cur.name, ns: cur.ns }, folder: formFolder.value(), name, title: title.trim(), columns: cols, buttons, fields };
       close();
       vscode.postMessage(msg);
     };
@@ -4468,7 +4565,7 @@
   /** New user control: a name, and the model it shows (a new class, a class of the project, or none). */
   function openControlDialog() {
     closeResourceDialog();
-    const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+    const IDENT = { test: (n) => !csNameProblem(n) };
     const used = new Set(((S.pages && S.pages.items) || []).map((p) => p.name));
     let models = S.formModels || null;
     let name = 'MyControl';
@@ -4521,6 +4618,10 @@
     nameBox.appendChild(nameIn);
     nameBox.appendChild(hint);
     left.appendChild(nameBox);
+    const folderBox = el('div', 'cc-field');
+    const folderPick = folderPicker('(beside this page)', '');
+    folderBox.appendChild(folderPick.wrap);
+    left.appendChild(folderBox);
 
     // the model
     const modelBox = el('div', 'cc-field');
@@ -4720,7 +4821,8 @@
       const m = mode === 'existing' && existing ? { mode, name: existing.name, ns: existing.ns } : { mode, name: mode === 'new' ? modelName : '', ns: '' };
       if (mode === 'new') { m.observable = obs; m.props = props.map((p) => ({ name: p.name, type: p.type })); }
       close();
-      vscode.postMessage({ type: 'createControl', name, model: m });
+      if (folderPick.problem()) return;
+      vscode.postMessage({ type: 'createControl', name, folder: folderPick.value(), model: m });
     };
     go.addEventListener('click', submit);
     nameIn.addEventListener('input', () => {
@@ -4747,6 +4849,166 @@
     vscode.postMessage({ type: 'loadFormModels' });
     nameIn.focus();
     nameIn.select();
+  }
+
+  /** The rules for a folder path, the same the host checks. */
+  function folderProblemJs(f) {
+    if (!f) return '';
+    const segs = f.split('/');
+    if (segs.length > 6) return 'Use at most 6 folder levels.';
+    for (const x of segs) {
+      if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(x)) return '"' + x + '" is not a folder name. Use letters, digits and underscores, such as Navigation.';
+      if (/^(bin|obj|node_modules|Properties)$/i.test(x)) return x + ' is a build folder. Pick another name.';
+    }
+    return '';
+  }
+  /** The namespace .NET gives a file in the folder: the root namespace and one part per folder. */
+  const folderNsJs = (f) => ((S.rootNs || 'App') + (f ? '.' + f.split('/').map((x) => x.replace(/[^A-Za-z0-9_]/g, '_').replace(/^(\d)/, '_$1')).join('.') : ''));
+  /**
+   * A folder chooser: a dropdown of the project's folders, with a way to type a new (nested) one, such as Models/Navigation.
+   * blank is the label of the empty choice. Returns { wrap, value(), problem(), onChange(fn) }.
+   */
+  function folderPicker(blank, initial) {
+    const wrap = el('div', 'fp');
+    wrap.appendChild(el('div', 'cc-label', 'Folder'));
+    const row = el('div', 'fp-row');
+    const sel = el('select', 'pg-input fp-sel');
+    sel.setAttribute('aria-label', 'Folder');
+    const fresh = el('input', 'pg-input fp-new');
+    fresh.type = 'text';
+    fresh.placeholder = 'New folder, such as Models/Navigation';
+    fresh.setAttribute('aria-label', 'New folder');
+    fresh.hidden = true;
+    const note = el('div', 'cc-hint fp-ns');
+    const fill = () => {
+      const keep = sel.value;
+      sel.textContent = '';
+      const folders = (S.projectFolders || ['']).filter((f) => f !== '');
+      const o0 = el('option', '', blank); o0.value = ''; sel.appendChild(o0);
+      folders.forEach((f) => { const o = el('option', '', f); o.value = f; sel.appendChild(o); });
+      const on = el('option', '', 'New folder...'); on.value = '__new'; sel.appendChild(on);
+      sel.value = [...sel.options].some((o) => o.value === keep) ? keep : (initial && folders.includes(initial) ? initial : '');
+    };
+    const cur = () => (sel.value === '__new' ? fresh.value.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : sel.value);
+    const listeners = [];
+    const refresh = () => {
+      fresh.hidden = sel.value !== '__new';
+      const p = folderProblemJs(cur());
+      fresh.classList.toggle('bad', !!p);
+      note.textContent = p || ((cur() || blank === '(project folder)') ? 'Namespace: ' + folderNsJs(cur()) : 'Written beside this page, in its namespace.');
+      note.classList.toggle('cs-err', !!p);
+      listeners.forEach((fn) => fn());
+    };
+    sel.addEventListener('change', () => { refresh(); if (!fresh.hidden) fresh.focus(); });
+    fresh.addEventListener('input', refresh);
+    fill();
+    row.appendChild(sel);
+    row.appendChild(fresh);
+    wrap.appendChild(row);
+    wrap.appendChild(note);
+    refresh();
+    return { wrap, value: cur, problem: () => folderProblemJs(cur()), onChange: (fn) => listeners.push(fn), refill: () => { fill(); refresh(); } };
+  }
+
+  /** Create class: a plain item class (such as NavItem) in a folder of the project, with the properties it starts with. */
+  function openModelClassDialog() {
+    document.querySelectorAll('.mc-dialog-wrap').forEach((w) => w.remove());
+    const wrap = el('div', 'res-dialog-wrap mc-dialog-wrap');
+    const dlg = el('div', 'res-dialog cc-dialog mc-dialog');
+    dlg.setAttribute('role', 'dialog');
+    dlg.setAttribute('aria-modal', 'true');
+    dlg.setAttribute('aria-label', 'Create class');
+    wrap.appendChild(dlg);
+    const close = () => wrap.remove();
+    wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) close(); });
+    wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+    const head = el('div', 'rd-head');
+    const titles = el('div', 'rd-titles');
+    titles.appendChild(el('div', 'rd-title', 'Create class'));
+    titles.appendChild(el('div', 'rd-sub', 'A plain class for your data, such as NavItem. It is written in the folder you pick, in that folder\'s namespace.'));
+    head.appendChild(titles);
+    const x = el('button', 'rd-close', '\u00d7'); x.type = 'button'; x.setAttribute('aria-label', 'Close'); x.addEventListener('click', close);
+    head.appendChild(x);
+    dlg.appendChild(head);
+    const body = el('div', 'cc-left');
+    const nameBox = el('div', 'cc-field');
+    nameBox.appendChild(el('label', 'cc-label', 'Class name'));
+    const name = el('input', 'pg-input'); name.type = 'text'; name.spellcheck = false; name.placeholder = 'NavItem';
+    name.setAttribute('aria-label', 'Class name');
+    nameBox.appendChild(name);
+    const msg = el('div', 'cs-err'); msg.hidden = true;
+    nameBox.appendChild(msg);
+    body.appendChild(nameBox);
+    const fp = folderPicker('(project folder)', '');
+    const fpBox = el('div', 'cc-field'); fpBox.appendChild(fp.wrap);
+    body.appendChild(fpBox);
+    const propBox = el('div', 'cc-field');
+    propBox.appendChild(el('div', 'cc-label', 'Properties'));
+    const rows = [];
+    const list = el('div', 'mc-props');
+    list.setAttribute('role', 'list');
+    const addRow = (n, t) => {
+      const r = { name: n || '', type: t || 'string' };
+      const row = el('div', 'mc-prop');
+      row.setAttribute('role', 'listitem');
+      const ni = el('input', 'pg-input mc-prop-name'); ni.type = 'text'; ni.spellcheck = false; ni.placeholder = 'Name, such as Title'; ni.value = r.name;
+      ni.setAttribute('aria-label', 'Property name');
+      const ty = el('select', 'pg-input mc-prop-type'); ty.setAttribute('aria-label', 'Property type');
+      for (const t2 of CC_TYPES) { const o = el('option', '', t2); o.value = t2; ty.appendChild(o); }
+      ty.value = r.type;
+      const rm = el('button', 'qe-x', '\u00d7'); rm.type = 'button'; rm.title = 'Remove this property'; rm.setAttribute('aria-label', 'Remove property');
+      ni.addEventListener('input', () => { r.name = ni.value.trim(); check(); });
+      ty.addEventListener('change', () => { r.type = ty.value; });
+      rm.addEventListener('click', () => { rows.splice(rows.indexOf(r), 1); row.remove(); check(); });
+      ni.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addRow().input.focus(); } });
+      row.appendChild(ni); row.appendChild(ty); row.appendChild(rm);
+      list.appendChild(row);
+      rows.push(r);
+      r.input = ni;
+      return r;
+    };
+    propBox.appendChild(list);
+    const addBtn = el('button', 'pg-btn mc-add', '+ Add property'); addBtn.type = 'button';
+    addBtn.addEventListener('click', () => { addRow().input.focus(); check(); });
+    propBox.appendChild(addBtn);
+    body.appendChild(propBox);
+    addRow('Title', 'string');
+    addRow('Icon', 'string');
+    dlg.appendChild(body);
+    const foot = el('div', 'rd-foot');
+    const cancel = el('button', 'pg-btn', 'Cancel'); cancel.type = 'button'; cancel.addEventListener('click', close);
+    const go = el('button', 'pg-btn rd-create', 'Create class'); go.type = 'button';
+    foot.appendChild(cancel); foot.appendChild(go);
+    dlg.appendChild(foot);
+    const taken = (n) => Object.keys((S.bindables && S.bindables.types) || {}).includes(n) || (S.formModels || []).some((m) => m.name === n);
+    const check = () => {
+      const n = name.value.trim();
+      let p = n ? csNameProblem(n, 'NavItem') : '';
+      if (!p && n && taken(n)) p = n + ' is already a class in this project.';
+      if (!p) p = fp.problem();
+      if (!p) {
+        const seen = new Set();
+        for (const r of rows) {
+          if (!r.name) continue;
+          const q = csNameProblem(r.name, 'Title') || (seen.has(r.name) ? r.name + ' is on the list twice.' : '');
+          seen.add(r.name);
+          if (q) { p = q; break; }
+        }
+      }
+      msg.hidden = !p || !n; msg.textContent = p;
+      name.classList.toggle('bad', !!p && !!n);
+      go.disabled = !n || !!p;
+      return p;
+    };
+    name.addEventListener('input', check); fp.onChange(check);
+    go.addEventListener('click', () => {
+      if (check() || !name.value.trim()) return;
+      vscode.postMessage({ type: 'createModelClass', name: name.value.trim(), folder: fp.value(), props: rows.filter((r) => r.name).map((r) => ({ name: r.name, type: r.type })) });
+      close();
+    });
+    check();
+    document.getElementById('app').appendChild(wrap);
+    name.focus();
   }
 
   /** An icon as an svg of its path data, drawn in the current text colour (the set is 24 by 24 Material Design). */
@@ -4972,24 +5234,40 @@
   /** The toolbox sections: the project's own controls first, then the built in ones. */
   function toolboxSections() {
     const own = S.projectControls || [];
-    const head = [{ section: 'Project', items: [{ tag: 'New control...', desc: 'Create a user control, with a model if you want one', create: true }].concat(own.map((c) => ({ tag: c.tag, desc: c.desc + ' (' + c.ns + ')', project: true }))) }];
+    const head = [{ section: 'Project', items: own.map((c) => ({ tag: c.tag, desc: c.desc + ' (' + c.ns + ')', project: true })).concat([{ tag: 'New control...', desc: 'Create a user control, with a model if you want one', create: true }]) }];
     return head.concat(S.catalog.toolbox);
+  }
+  /** The small drawing of a control on its toolbox tile (media/toolPreviews.js), or the one for the project's own. */
+  function toolPreview(tag, own) {
+    const all = window.TOOL_PREVIEWS || {};
+    const svg = own ? window.TOOL_PREVIEW_CUSTOM : all[tag];
+    const box = el('span', 'tb-prev');
+    box.setAttribute('aria-hidden', 'true');
+    // the drawings are the extension's own markup (no colors, no scripts): the theme colors them through classes
+    if (svg) box.innerHTML = svg;
+    else box.appendChild(el('span', 'tb-ico', tag[0]));
+    return box;
   }
   function buildToolbox() {
     const host = $('#toolbox-list');
     host.textContent = '';
     const q = S.toolboxFilter.trim().toLowerCase();
     for (const sec of toolboxSections()) {
-      const secHit = !!q && (sec.section.toLowerCase().includes(q) || (sec.section === 'Project' && 'custom controls from this project'.includes(q)));
+      const own = sec.section === 'Project';
+      const secHit = !!q && (sec.section.toLowerCase().includes(q) || (own && 'your components custom controls from this project'.includes(q)));
       let items = sec.items.filter((i) => !q || secHit || i.tag.toLowerCase().includes(q) || i.desc.toLowerCase().includes(q));
       if (!items.length) continue;
-      if (S.sortAlpha) items = items.slice().sort((a, b) => a.tag.localeCompare(b.tag));
-      const sh = el('div', 'tb-section');
-      const head = el('div', 'tb-head', sec.section);
+      const sh = el('div', 'tb-section' + (own ? ' tb-own' : ''));
+      const head = el('div', 'tb-head', own ? 'Your components' : sec.section);
       const body = el('div', 'tb-body');
       head.addEventListener('click', () => { sh.classList.toggle('closed'); });
       for (const it of items) {
         if (it.create) {
+          const cc = el('button', 'tb-new tb-new-comp', '+ Create component');
+          cc.type = 'button';
+          cc.title = 'A reusable part with classes of its own and recorded states. Work in progress.';
+          cc.addEventListener('click', () => vscode.postMessage({ type: 'createComponent' }));
+          body.appendChild(cc);
           const nb = el('button', 'tb-new', '+ ' + it.tag);
           nb.type = 'button';
           nb.title = it.desc;
@@ -5001,7 +5279,9 @@
         row.draggable = true;
         row.title = it.desc;
         row.dataset.tag = it.tag;
-        row.appendChild(el('span', 'tb-ico', it.tag[0]));
+        row.setAttribute('role', 'button');
+        row.setAttribute('aria-label', it.tag + (it.project ? ', your component' : '') + '. Double-click or press Enter to add it.');
+        row.appendChild(toolPreview(it.tag, !!it.project));
         row.appendChild(el('span', 'tb-name', it.tag));
         row.addEventListener('dragstart', (ev) => {
           ev.dataTransfer.setData('application/x-avalonia-tool', it.tag);
@@ -5220,55 +5500,159 @@
   }
 
   /**
-   * "Style class" for the selected control: its classes as chips (add, remove), and a style for a class that is
-   * saved into App.axaml, so a class can be set up without leaving the designer.
+   * Where a class of the selected control is edited from Properties: a component's own class in the component, an
+   * app class in the file of its other rules (App.axaml when it has none). Mirrors the class studio.
+   */
+  function classScope(type, cls) {
+    const inComp = S.comp && !S.template;
+    if (inComp && Object.keys(classRules(type, cls, { only: S.comp.source })).length) {
+      return { own: true, rules: classRules(type, cls, { only: S.comp.source }), file: S.comp.source, where: 'Only inside ' + S.comp.name };
+    }
+    const rules = classRules(type, cls, inComp ? { except: S.comp.source } : null);
+    const family = Object.values(rules).find((r) => r.source);
+    // a class no style has yet: inside a component it starts as the component's own, as New styled class does
+    if (!family && inComp) return { own: true, rules, file: S.comp.source, where: 'Only inside ' + S.comp.name, fresh: true };
+    const file = family ? family.source : 'App.axaml';
+    return { own: false, rules, file, where: String(file).split(/[\\/]/).pop(), fresh: !family };
+  }
+
+  /**
+   * The Styled classes section of Properties: a card per class of the control with its Normal properties to edit in
+   * place (value, remove, add), and Edit in studio for its states, animations and the rest.
    */
   function classForm(node) {
     const box = el('div', 'class-form');
-    box.appendChild(el('div', 'state-head', 'Style class'));
-    const current = () => (node.attrs.Classes || '').split(/\s+/).filter(Boolean);
-    const chips = el('div', 'class-chips');
-    const writeClasses = (list) => setProps([node.path], { Classes: list.length ? list.join(' ') : null });
-    const list = current();
-    if (!list.length) chips.appendChild(el('span', 'class-none', 'No classes on this control.'));
-    for (const c of list) {
-      const chip = el('span', 'class-chip', c);
-      const x = el('button', 'class-x', '×');
-      x.title = 'Remove class ' + c;
-      x.addEventListener('click', () => writeClasses(current().filter((k) => k !== c)));
-      chip.appendChild(x);
-      chips.appendChild(chip);
-    }
-    box.appendChild(chips);
-    const addRow = el('div', 'state-row');
-    const add = el('input', 'pg-input');
-    add.type = 'text';
-    add.placeholder = 'Add a class, for example primary';
-    add.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      const names = add.value.trim().split(/\s+/).filter((n) => /^[A-Za-z_][\w-]*$/.test(n));
-      if (!names.length) return;
-      const next = [...current()];
-      for (const n of names) if (!next.includes(n)) next.push(n);
-      add.value = '';
-      writeClasses(next);
-    });
-    addRow.appendChild(add);
-    box.appendChild(addRow);
-    // one card per class: what its style sets so far, and the button that opens the class editor
+    const list = (node.attrs.Classes || '').split(/\s+/).filter(Boolean);
+    if (!list.length) return box;
+    box.appendChild(el('div', 'state-head', list.length === 1 ? 'Styled class' : 'Styled classes'));
+    S.qeOpen = S.qeOpen || {};
+    S.qePending = S.qePending || {};
     for (const c of list) {
       const base = node.local + '.' + c;
-      const card = el('div', 'class-card');
+      const sc = classScope(node.local, c);
+      const rule = sc.rules.normal;
+      const setters = ((rule && rule.setters) || []).filter((s) => !s.element);
+      const write = (property, value) => {
+        if (rule) vscode.postMessage({ type: 'editStyle', source: rule.source, selector: base, property, value });
+        else if (!value) return;
+        else if (!sc.own && sc.fresh) vscode.postMessage({ type: 'addResource', kind: 'styleClass', name: c, control: node.local, property, value });
+        else vscode.postMessage({ type: 'editStyle', source: sc.file, selector: base, property, value });
+      };
+      const key = node.local + '.' + c;
+      const open = S.qeOpen[key] !== undefined ? S.qeOpen[key] : true;
+      const card = el('div', 'class-card qe-card' + (open ? ' open' : ''));
       card.dataset.cls = c;
+      const head = el('div', 'qe-head');
+      const tog = el('button', 'qe-toggle');
+      tog.type = 'button';
+      tog.setAttribute('aria-expanded', String(open));
+      tog.setAttribute('aria-label', (open ? 'Collapse ' : 'Expand ') + base);
+      tog.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      tog.addEventListener('click', () => { S.qeOpen[key] = !open; S.propsSig = null; refreshProps(); });
+      head.appendChild(tog);
       const info = el('div', 'class-card-info');
       info.appendChild(el('span', 'class-card-name', base));
-      info.appendChild(el('span', 'class-card-sum', classSummary(node.local, c)));
-      card.appendChild(info);
-      const edit = el('button', 'pg-btn class-edit', 'Edit styled class');
-      edit.title = 'Open the editor for ' + base + ': its properties, and how it looks on hover, pressed and other states';
-      edit.addEventListener('click', () => openClassDialog({ type: node.local, cls: c, path: node.path }));
-      card.appendChild(edit);
+      info.appendChild(el('span', 'class-card-sum', classSummary(node.local, c) + ' \u00b7 ' + sc.where));
+      head.appendChild(info);
+      const edit = el('button', 'pg-btn class-edit', 'Edit in studio');
+      edit.title = 'Open ' + base + ' in the class studio: hover, pressed and other states, animations and more';
+      edit.addEventListener('click', () => openClassDialog({ type: node.local, cls: c, path: node.path, compSource: sc.own ? sc.file : null, scope: sc.own ? 'comp' : 'app' }));
+      head.appendChild(edit);
+      card.appendChild(head);
+      if (open) {
+        const body = el('div', 'qe-body');
+        if (!setters.length && !S.qePending[key]) body.appendChild(el('div', 'qe-none', 'No properties yet. They apply to every ' + node.local + ' with this class.'));
+        const row = (prop, value, onCommit, onRemove) => {
+          const r = el('div', 'qe-row');
+          r.dataset.prop = prop;
+          r.appendChild(el('span', 'qe-prop', prop));
+          const cell = el('div', 'qe-val');
+          const isBrush = resourceKindsForProp(prop).includes('brush');
+          const hex = isBrush ? rgbHex(value) : null;
+          if (isBrush) {
+            const pick = el('input', 'qe-swatch');
+            pick.type = 'color';
+            pick.value = (hex || '#000000').toLowerCase();
+            pick.setAttribute('aria-label', prop + ' color');
+            pick.addEventListener('change', () => onCommit(withRgb(value, pick.value)));
+            cell.appendChild(pick);
+          }
+          const input = el('input', 'pg-input qe-input');
+          input.type = 'text';
+          input.value = value || '';
+          input.spellcheck = false;
+          input.setAttribute('aria-label', prop + ' in ' + base);
+          const def = propDefFor(node.local, prop);
+          if (def && def.kind === 'bool') input.setAttribute('list', 'qe-bool');
+          input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } if (e.key === 'Escape') { input.value = value || ''; input.blur(); } });
+          // choices: enum values, or the brush resources, as a dropdown that still lets you type
+          const choiceList = (def && (def.kind === 'enum' || def.kind === 'tristate') && def.values) ? def.values
+            : resourceKindsForProp(prop).length ? (S.resources || []).filter((x) => resourceKindsForProp(prop).includes(x.kind)).map((x) => '{DynamicResource ' + x.key + '}') : null;
+          if (choiceList && choiceList.length) {
+            const dl = el('datalist');
+            dl.id = 'qe-dl-' + Math.random().toString(36).slice(2, 8);
+            choiceList.forEach((c) => { const o = el('option'); o.value = c; dl.appendChild(o); });
+            input.setAttribute('list', dl.id);
+            cell.appendChild(dl);
+          }
+          const qerr = el('div', 'cs-err');
+          qerr.setAttribute('role', 'alert');
+          qerr.hidden = true;
+          input.addEventListener('change', () => {
+            let v = input.value.trim(); if (isBrush) v = withHash(v);
+            const msg = valueProblemFor(node.local, prop, v);
+            qerr.hidden = !msg; qerr.textContent = msg; input.classList.toggle('bad', !!msg);
+            if (msg) return;
+            if (v !== (value || '')) onCommit(v);
+          });
+          cell.appendChild(input);
+          cell.appendChild(qerr);
+          if (prop === 'FontFamily') {
+            const fb = el('button', 'cs-tb cs-fontpick', 'Fonts');
+            fb.type = 'button';
+            fb.title = 'Choose from the fonts on this computer or the project, or load a font file';
+            fb.addEventListener('click', () => openFontMenu(fb, { resources: true, current: input.value, onPick: (val) => { input.value = val; onCommit(val); } }));
+            cell.appendChild(fb);
+          }
+          r.appendChild(cell);
+          const x = el('button', 'qe-x', '\u00d7');
+          x.type = 'button';
+          x.setAttribute('aria-label', 'Remove ' + prop + ' from ' + base);
+          x.title = 'Remove ' + prop;
+          x.addEventListener('click', onRemove);
+          r.appendChild(x);
+          return { r, input };
+        };
+        for (const s of setters) body.appendChild(row(s.property, s.value, (v) => write(s.property, v || null), () => write(s.property, null)).r);
+        // a property picked in Add property that needs a value first
+        const pend = S.qePending[key];
+        if (pend && !setters.some((s) => s.property === pend)) {
+          const p = row(pend, '', (v) => { if (!v) return; delete S.qePending[key]; write(pend, v); }, () => { delete S.qePending[key]; S.propsSig = null; refreshProps(); });
+          p.r.classList.add('pending');
+          p.input.placeholder = 'Value';
+          body.appendChild(p.r);
+          setTimeout(() => p.input.focus(), 0);
+        }
+        const add = el('button', 'qe-add', '+ Add property');
+        add.type = 'button';
+        add.addEventListener('click', () => openAddPropertyModal({
+          type: node.local, selector: base, have: new Set(setters.map((s) => s.property)),
+          onPick: (name) => {
+            const v = defaultValueFor(name, propDefFor(node.local, name));
+            if (v) write(name, v);
+            else { S.qePending[key] = name; S.propsSig = null; refreshProps(); }
+          },
+        }));
+        body.appendChild(add);
+        card.appendChild(body);
+      }
       box.appendChild(card);
+    }
+    if (!document.getElementById('qe-bool')) {
+      const dl = el('datalist');
+      dl.id = 'qe-bool';
+      for (const v of ['True', 'False']) { const o = el('option'); o.value = v; dl.appendChild(o); }
+      document.body.appendChild(dl);
     }
     return box;
   }
@@ -5286,11 +5670,16 @@
   }
 
   /** The rules of a style, by state: Normal is the rule itself, the others add a pseudo-class. */
-  function classRules(type, cls) {
+  /**
+   * The rules of a class by state. where narrows them to one file ({ only: source }) or leaves one out
+   * ({ except: source }): a component's own class and an app class of the same name are different classes.
+   */
+  function classRules(type, cls, where) {
     const base = (type || '') + (cls ? '.' + cls : '');
     const out = {};
+    const fits = (x) => !where || (where.only ? sameSource(x.source, where.only) : !sameSource(x.source, where.except));
     for (const [st] of STATE_LABELS) {
-      const r = (S.resources || []).find((x) => x.kind === 'style' && x.key === base + STATE_PSEUDO[st]);
+      const r = (S.resources || []).find((x) => x.kind === 'style' && x.key === base + STATE_PSEUDO[st] && fits(x));
       if (r) out[st] = r;
     }
     return out;
@@ -5331,12 +5720,26 @@
    */
   function openClassDialog(opts) {
     closeClassDialog(true);
-    S.classDialog = { type: opts.type || null, cls: opts.cls || '', path: opts.path || null, state: opts.state || 'normal', compSource: opts.compSource || null };
-    const wrap = el('div', 'class-dialog-wrap class-studio' + (opts.compSource && S.comp ? ' in-comp' : ''));
+    let compSource = opts.compSource || null;
+    if (!compSource && S.comp && !S.template && opts.scope !== 'app' && Object.keys(classRules(opts.type, opts.cls || '', { only: S.comp.source })).length) compSource = S.comp.source;
+    S.classDialog = { type: opts.type || null, cls: opts.cls || '', path: opts.path || null, state: opts.state || 'normal', compSource };
+    const wrap = el('div', 'class-dialog-wrap class-studio' + (compSource && S.comp ? ' in-comp' : ''));
     const dlg = el('div', 'class-dialog cs-page');
     dlg.setAttribute('role', 'main');
     wrap.appendChild(dlg);
-    wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeClassDialog(); } });
+    wrap.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      if (S.stateClip) { S.stateClip = null; drawClassDialog(); return; }
+      if (!closeColorCard(S.classDialog)) closeClassDialog();
+    });
+    wrap.addEventListener('click', (e) => {
+      const d = S.classDialog;
+      if (!d || !d.colorOpen || !e.target.isConnected) return;
+      // inside the card, or on a colour property's name (which opens or switches the card itself)
+      if (e.target.closest('.style-set.on') || e.target.closest('.style-set .cs-pr-name')) return;
+      closeColorCard(d);
+    });
     document.getElementById('app').appendChild(wrap);
     placeCompStudio(wrap);
     drawClassDialog();
@@ -5357,6 +5760,7 @@
     ['Items in a list', ['ListBoxItem', 'ComboBoxItem', 'TabItem', 'TreeViewItem', 'MenuItem']],
     ['Lists', ['ListBox', 'ItemsControl', 'TreeView', 'TabControl']],
     ['Containers', ['Border', 'StackPanel', 'Grid', 'Expander', 'ScrollViewer', 'ProgressBar']],
+    ['Windows', ['Window']],
   ];
   /**
    * New styled class: pick the control first (Button, ListBoxItem...), since that decides the states and properties
@@ -5365,7 +5769,8 @@
   function openNewClassDialog(opts) {
     closeResourceDialog();
     closeClassDialog(true);
-    const st = { type: (opts && opts.type) || '', name: '', every: false, q: '' };
+    const inComp = !!S.comp && !S.template;
+    const st = { type: (opts && opts.type) || '', name: '', every: false, q: '', scope: inComp ? 'comp' : 'app' };
     const wrap = el('div', 'res-dialog-wrap new-class-wrap');
     const dlg = el('div', 'res-dialog new-class-dialog');
     dlg.setAttribute('role', 'dialog');
@@ -5420,7 +5825,7 @@
     const problem = () => {
       if (!st.type) return 'Pick a control.';
       if (st.every) return '';
-      if (!/^[A-Za-z_][\w-]*$/.test(st.name.trim())) return 'Give the class a name of letters and digits, such as primary.';
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(st.name.trim())) return 'Use letters, digits and underscores, starting with a letter, such as primary.';
       return '';
     };
     // each control drawn once, in the canvas theme, and reused as the search narrows the gallery
@@ -5486,12 +5891,31 @@
         ev.appendChild(el('span', '', 'Style every ' + st.type + ' instead, no class needed'));
         row.appendChild(ev);
         detail.appendChild(row);
+        if (inComp) {
+          const sc = el('div', 'nc-scope');
+          sc.setAttribute('role', 'radiogroup');
+          sc.setAttribute('aria-label', 'Where the class works');
+          sc.appendChild(el('span', 'nc-scope-label', 'Works'));
+          for (const [k, label, tip] of [['comp', 'Only inside ' + S.comp.name, 'Saved in ' + S.comp.name + '.axaml. It styles controls inside ' + S.comp.name + ' and nothing else.'], ['app', 'In the whole app', 'Saved in App.axaml. Every page can use it.']]) {
+            const b = el('button', 'nc-scope-opt' + (st.scope === k ? ' on' : ''), label);
+            b.type = 'button';
+            b.dataset.scope = k;
+            b.title = tip;
+            b.setAttribute('role', 'radio');
+            b.setAttribute('aria-checked', String(st.scope === k));
+            b.addEventListener('click', () => { st.scope = k; drawDetail(); });
+            sc.appendChild(b);
+          }
+          detail.appendChild(sc);
+          detail.appendChild(el('div', 'class-none nc-scope-why', st.scope === 'comp' ? 'Saved in ' + S.comp.name + '.axaml. Pages that use ' + S.comp.name + ' cannot give this class to their own controls.' : 'Saved in App.axaml, so every page can use it. Inside ' + S.comp.name + ', a class of the same name made only for it wins.'));
+        }
         nameInput.disabled = st.every;
         const sel = st.every ? st.type : st.type + '.' + (st.name.trim() || 'name');
         const code = el('pre', 'rd-code');
         code.textContent = '<Style Selector="' + sel + '"> ... </Style>\n<Style Selector="' + sel + ':' + (states[1] ? states[1][1].slice(1) : 'pointerover') + '"> ... </Style>';
         detail.appendChild(code);
-        const exists = Object.keys(classRules(st.type, st.every ? '' : st.name.trim())).length > 0;
+        const where = !inComp ? null : st.scope === 'comp' ? { only: S.comp.source } : { except: S.comp.source };
+        const exists = Object.keys(classRules(st.type, st.every ? '' : st.name.trim(), where)).length > 0;
         if (exists && (st.every || st.name.trim())) detail.appendChild(el('div', 'class-none', sel + ' already exists. It opens to be edited.'));
       }
       const p = problem();
@@ -5505,7 +5929,7 @@
     const go = () => {
       if (problem()) return;
       close();
-      openClassDialog({ type: st.type, cls: st.every ? '' : st.name.trim() });
+      openClassDialog({ type: st.type, cls: st.every ? '' : st.name.trim(), scope: st.scope, compSource: inComp && st.scope === 'comp' ? S.comp.source : null });
     };
     create.addEventListener('click', go);
     drawGrid();
@@ -5687,8 +6111,61 @@
    * The class's control drawn as the canvas draws it, in the state being edited. An item (ListBoxItem...) is shown
    * between two plain items of a list, so it reads in place. Hover and pressed rules work on it with the pointer.
    */
+  /**
+   * A Window class drawn as a small window: its title bar (Title, minimize, maximize, close) over a client area with
+   * sample content, so Background, Foreground, the font, Padding and the border of the class read as on a real window.
+   */
+  function previewWindow(cls, state, extra) {
+    const frame = el('div', 'win is-window pv-window');
+    frame.dataset.path = 'pv';
+    let node = previewNode('Window', cls, state, 'pv');
+    const client = el('div', 'client lay-single ctl t-Window pv-win-client');
+    client.dataset.path = 'pv';
+    node = styledNode(node, client);
+    if (extra) node = Object.assign({}, node, { attrs: Object.assign({}, node.attrs, extra) });
+    const a = node.attrs;
+    const tb = el('div', 'titlebar');
+    tb.appendChild(el('span', 'title', a.Title && !/^\{/.test(a.Title) ? a.Title : 'Notes'));
+    const btns = el('span', 'tbtns');
+    const noResize = /^false$/i.test(a.CanResize || '') || a.ResizeMode === 'NoResize';
+    btns.appendChild(el('span', 'tbtn' + (/^false$/i.test(a.CanMinimize || '') ? ' off' : ''), '\u2014'));
+    btns.appendChild(el('span', 'tbtn' + (noResize || /^false$/i.test(a.CanMaximize || '') ? ' off' : ''), '\u25a1'));
+    btns.appendChild(el('span', 'tbtn', '\u2715'));
+    tb.appendChild(btns);
+    if ((a.WindowDecorations || a.SystemDecorations) === 'None') tb.style.display = 'none';
+    frame.appendChild(tb);
+    if (a.BorderBrush) applyBrush(frame, 'borderColor', a.BorderBrush);
+    if (a.BorderThickness !== undefined) { const t = parseThickness(a.BorderThickness); frame.style.borderWidth = t[1] + 'px ' + t[2] + 'px ' + t[3] + 'px ' + t[0] + 'px'; frame.style.borderStyle = 'solid'; }
+    applyBrush(client, 'background', a.Background);
+    if (a.Foreground) applyBrush(client, 'color', a.Foreground);
+    if (parseNum(a.FontSize) !== null) client.style.fontSize = parseNum(a.FontSize) + 'px';
+    if (a.FontFamily) { const fc = fontCss(a.FontFamily); if (fc) client.style.fontFamily = fc; }
+    if (a.FontWeight) client.style.fontWeight = /bold/i.test(a.FontWeight) ? '600' : '';
+    if (a.Padding !== undefined) { const p = parseThickness(a.Padding); client.style.padding = p[1] + 'px ' + p[2] + 'px ' + p[3] + 'px ' + p[0] + 'px'; }
+    if (parseNum(a.Opacity) !== null) frame.style.opacity = String(parseNum(a.Opacity));
+    // sample content that takes the window's text colour and font
+    const body = el('div', 'pv-win-body');
+    body.appendChild(el('div', 'pv-win-h', 'Welcome back'));
+    body.appendChild(el('div', 'pv-win-p', 'Pick up where you left off.'));
+    const row = el('div', 'pv-win-row');
+    row.appendChild(el('span', 'pv-win-field', 'Search notes'));
+    row.appendChild(el('span', 'pv-win-btn', 'Open'));
+    body.appendChild(row);
+    client.appendChild(body);
+    frame.appendChild(client);
+    if (state === 'disabled' || /^false$/i.test(a.IsEnabled || '')) frame.classList.add('pv-st-disabled');
+    return frame;
+  }
+
   function previewControl(type, cls, state, extra) {
     const stage = el('div', 'class-stage');
+    if (type === 'Window') {
+      stage.classList.add('pv-stage-window');
+      const w = previewWindow(cls, state || 'normal', extra);
+      w.classList.add('class-stage-ctl');
+      stage.appendChild(w);
+      return stage;
+    }
     // the canvas's own hover and pressed CSS for the preview, replaced on every draw
     if (stateSheet) stateSheet.textContent = stateSheet.textContent.split('\n').filter((l) => !l.includes('data-sx="pv')).join('\n');
     const t = type || 'Button';
@@ -5726,9 +6203,104 @@
   }
 
   const hex6 = (v) => (/^#[0-9a-f]{6}$/i.test(String(v || '').trim()) ? String(v).trim().toUpperCase() : null);
+  /**
+   * A colour typed as Avalonia writes it: #RGB, #ARGB, #RRGGBB or #AARRGGBB (alpha first), with or without the #.
+   * Returns it as #UPPERCASE, or null when it is no hex colour.
+   */
+  const colorHex = (v) => {
+    const s = String(v || '').trim().replace(/^#/, '');
+    return /^([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s) ? '#' + s.toUpperCase() : null;
+  };
+  /** A typed colour as the user wrote it, with the # added when it was left out (14FFFFFF is #14FFFFFF). */
+  const withHash = (t) => (colorHex(t) && !/^#/.test(t) ? '#' + t : t);
+
+  // ---- shared input rules: one place decides what a value or a C# name may be, so every box says the same thing
+  const CS_KEYWORDS = new Set('abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while'.split(' '));
+  /** The value that shows a control only while its DrawerPage drawer is open (a closed Compact drawer hides it). */
+  const WHEN_OPEN = '{Binding $parent[DrawerPage].IsOpen}';
+  /** null outside a drawer; while a drawer's content is drawn, whether that drawer is open. */
+  let dpOpenCtx = null;
+  /** True when the node is inside a DrawerPage (its drawer or page), or when an item template is being edited. */
+  function inDrawerPage(node) {
+    if (S.template) return true;
+    const segs = String(node.path || '').split('.');
+    for (let i = 1; i < segs.length; i++) { const a = findByPath(S.tree, segs.slice(0, i).join('.')); if (a && (a.local || a.type) === 'DrawerPage') return true; }
+    return false;
+  }
+  const OBJECT_MEMBERS = /^(ToString|GetType|Equals|GetHashCode|MemberwiseClone|Finalize)$/;
+  /** What is wrong with a C# member or class name, or an empty string. example is shown in the message. */
+  function csNameProblem(n, example) {
+    n = String(n || '').trim();
+    if (!n) return 'Type a name.';
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) return 'Use letters, digits and underscores, not starting with a digit' + (example ? ', such as ' + example : '') + '.';
+    if (CS_KEYWORDS.has(n)) return n + ' is a C# keyword. Pick another name.';
+    if (OBJECT_MEMBERS.test(n)) return n + ' is already a member of every class. Pick another name.';
+    return '';
+  }
+  const isMarkupRef = (v) => /^\{\s*(DynamicResource|StaticResource|Binding|CompiledBinding|ReflectionBinding|TemplateBinding|x:Static|x:Null|RelativeSource|OnPlatform|OnFormFactor)\b[^]*\}$/.test(String(v).trim());
+  const NUM_RE = /^-?(\d+(\.\d+)?|\.\d+)$/;
+  /** What is wrong with a value of a resource kind (brush, color, corner, thickness, number) or a property kind (bool, enum). */
+  function valueProblemKind(kind, v, def, prop) {
+    v = String(v == null ? '' : v).trim();
+    if (!v) return '';
+    if (isMarkupRef(v)) return '';
+    if (/^\{/.test(v)) return 'A value starting with { must be a binding or resource, such as {DynamicResource Key}.';
+    if (kind === 'brush' || kind === 'color') {
+      if (v[0] === '<') return '';
+      if (colorHex(v) && /^#/.test(v)) return '';
+      const names = (S.catalog && S.catalog.namedColors) || [];
+      if (/^[A-Za-z]+$/.test(v) && names.some((n) => n.toLowerCase() === v.toLowerCase())) return '';
+      return 'Use a color such as #2D6CDF or #802D6CDF, a color name such as Red, or a resource.';
+    }
+    if (kind === 'corner' || kind === 'thickness') {
+      const parts = v.split(/[\s,]+/).filter(Boolean);
+      if (parts.every((x) => NUM_RE.test(x)) && [1, 2, 4].includes(parts.length)) return '';
+      return (prop || (kind === 'corner' ? 'CornerRadius' : 'This value')) + ' needs 1, 2 or 4 numbers, such as 8 or 16,8.';
+    }
+    if (kind === 'number') {
+      if (!NUM_RE.test(v)) return 'Use a number, such as 14.';
+      if (prop === 'Opacity' && (Number(v) < 0 || Number(v) > 1)) return 'Opacity must be between 0 and 1.';
+      if (prop === 'FontSize' && Number(v) <= 0) return 'FontSize must be greater than 0.';
+      return '';
+    }
+    if (kind === 'bool') return /^(true|false)$/i.test(v) ? '' : 'Use True or False.';
+    if (kind === 'enum' || kind === 'tristate') {
+      const vals = (def && def.values) || [];
+      if (!vals.length || vals.some((x) => String(x).toLowerCase() === v.toLowerCase())) return '';
+      return 'Pick one of: ' + vals.slice(0, 8).join(', ') + (vals.length > 8 ? '...' : '') + '.';
+    }
+    return '';
+  }
+  /** The same, for a property of a control type: picks the kind from the property. */
+  function valueProblemFor(type, prop, v) {
+    const def = propDefFor(type, prop);
+    const rk = resourceKindsForProp(prop)[0];
+    const kind = rk === 'brush' ? 'brush' : rk || (def && def.kind) || '';
+    return valueProblemKind(kind, v, def, prop);
+  }
+  /** The #RRGGBB part of a hex colour (what a colour picker shows), or null. */
+  const rgbHex = (v) => {
+    const h = colorHex(v);
+    if (!h) return null;
+    const s = h.slice(1);
+    if (s.length === 8) return '#' + s.slice(2);
+    if (s.length === 6) return h;
+    const t = s.length === 4 ? s.slice(1) : s;
+    return '#' + t.split('').map((c) => c + c).join('');
+  };
+  /** The alpha of a hex colour as two digits (FF when it has none). */
+  const alphaHex = (v) => {
+    const s = (colorHex(v) || '').slice(1);
+    return s.length === 8 ? s.slice(0, 2) : s.length === 4 ? s[0] + s[0] : 'FF';
+  };
+  /** A colour picked as #RRGGBB, keeping the alpha the old value had: #14FFFFFF stays 8% when the picker moves. */
+  const withRgb = (old, rgb) => {
+    const a = alphaHex(old);
+    return a === 'FF' ? rgb.toUpperCase() : '#' + a + rgb.slice(1).toUpperCase();
+  };
   /** The #RRGGBB a colour value stands for (resources resolved), or a blue when it is no colour. */
   function hexOfValue(v) {
-    const direct = hex6(v);
+    const direct = colorHex(v);
     if (direct) return direct;
     const css = colorToCss(v) || '';
     if (hex6(css)) return css.toUpperCase();
@@ -5738,7 +6310,9 @@
   }
   /** A dark theme tone for a light one: saturated colours get lighter, neutrals are inverted. */
   function suggestDarkTone(light) {
-    const h = hex6(light);
+    // a colour with alpha keeps it: the tone changes, how see-through it is does not
+    if (colorHex(light) && alphaHex(light) !== 'FF') return withRgb(light, suggestDarkTone(rgbHex(light)));
+    const h = hex6(rgbHex(light) || light);
     if (!h) return light;
     const r = parseInt(h.slice(1, 3), 16) / 255, g = parseInt(h.slice(3, 5), 16) / 255, b = parseInt(h.slice(5, 7), 16) / 255;
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
@@ -5777,14 +6351,14 @@
     row.appendChild(el('span', 'class-tone-label', label));
     const pick = el('input', 'class-tone-pick');
     pick.type = 'color';
-    pick.value = (hex6(hex) || '#000000').toLowerCase();
+    pick.value = (rgbHex(hex) || '#000000').toLowerCase();
     pick.setAttribute('aria-label', label + ' color');
     const t = el('input', 'pg-input class-tone-hex');
     t.type = 'text';
     t.value = hex || '';
     t.setAttribute('aria-label', label + ' hex');
-    pick.addEventListener('change', () => { t.value = pick.value.toUpperCase(); onCommit(t.value); });
-    const fromText = () => { const v = hex6(t.value); if (v) { pick.value = v.toLowerCase(); onCommit(v); } };
+    pick.addEventListener('change', () => { t.value = withRgb(t.value, pick.value); onCommit(t.value); });
+    const fromText = () => { const v = colorHex(t.value); if (v) { t.value = v; pick.value = rgbHex(v).toLowerCase(); onCommit(v); } };
     t.addEventListener('change', fromText);
     t.addEventListener('keydown', (e) => { if (e.key === 'Enter') fromText(); });
     row.appendChild(pick);
@@ -5879,26 +6453,32 @@
   const stepNumbers = (v, by) => String(v).replace(/-?\d+(\.\d+)?/g, (x) => String(Math.max(0, Math.round((parseFloat(x) + by) * 100) / 100)));
   const csBtn = (cls, text, title) => { const b = el('button', cls, text); b.type = 'button'; if (title) b.title = title; return b; };
 
+  /** Paints a colour on a swatch over a checkerboard, so a see-through colour shows as one. */
+  function paintSwatch(e, css) {
+    e.style.background = 'linear-gradient(' + css + ', ' + css + '), repeating-conic-gradient(#c8c8c8 0 25%, #ffffff 0 50%) 0 0 / 8px 8px';
+  }
   /** A tone card: a big swatch, the theme it is for, a hex field and a palette to pick from. */
   function toneCard(label, hex, onCommit) {
     const card = el('div', 'cs-tone');
     const top = el('div', 'cs-tone-top');
     const big = el('span', 'cs-sw big');
-    big.style.background = hex6(hex) || hex || 'transparent';
+    paintSwatch(big, colorToCss(colorHex(hex) || hex) || 'transparent');
     top.appendChild(big);
     top.appendChild(el('span', 'cs-tone-name', label));
     const t = el('input', 'cs-in mono class-tone-hex');
     t.type = 'text';
     t.value = hex || '';
     t.setAttribute('aria-label', label + ' hex');
-    const apply = (v) => { big.style.background = v; t.value = v; onCommit(v); };
-    t.addEventListener('change', () => { const v = hex6(t.value); if (v) apply(v); });
-    t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { const v = hex6(t.value); if (v) apply(v); } });
+    const apply = (v) => { paintSwatch(big, colorToCss(v) || v); t.value = v; onCommit(v); };
+    const fromText = () => { const v = colorHex(t.value); if (v) apply(v); else t.classList.add('bad'); };
+    t.addEventListener('input', () => t.classList.remove('bad'));
+    t.addEventListener('change', fromText);
+    t.addEventListener('keydown', (e) => { if (e.key === 'Enter') fromText(); });
     top.appendChild(t);
     card.appendChild(top);
     const pal = el('div', 'cs-swatches');
     for (const c of TONE_PALETTE) {
-      const s = csBtn('cs-sw' + (hex6(hex) === c ? ' on' : ''), '');
+      const s = csBtn('cs-sw' + (rgbHex(hex) === c ? ' on' : ''), '');
       s.style.background = c;
       s.setAttribute('aria-label', c);
       s.title = c;
@@ -5909,25 +6489,71 @@
     return card;
   }
 
-  /** Under a colour property: the tones of the resource it uses, or the ways to make it a light and dark one. */
+  /**
+   * The colour card under a colour property. A switch picks One color (the same in both themes) or Light and dark
+   * (a resource with a tone per theme). Light and dark tones not saved yet are a draft the preview already shows.
+   * The card closes with its x, Escape, or a click anywhere outside it.
+   */
   function colorEditor(c, st) {
     const { d, rule, file, selector, tab, edit, send, rules } = c;
     const box = el('div', 'cs-color class-color');
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', st.property + ' color');
     const themed = themedBrush(st.value);
     const usedBy = (key) => { let n = 0; for (const r of Object.values(rules)) for (const s of (r.setters || [])) if (s.value === '{DynamicResource ' + key + '}') n++; return n; };
+    const cur = hexOfValue(themed ? themed.res.themes.Light.value : st.value);
+    // the draft of a light and dark pair, kept while the card is open
+    if (!themed && (!d.draft || d.draft.prop !== st.property || d.draft.tab !== tab)) {
+      const label = STATE_LABELS.find((s) => s[0] === tab);
+      const keys = new Set((S.resources || []).map((r) => r.key));
+      const stem = (d.cls ? d.cls[0].toUpperCase() + d.cls.slice(1) : d.type || 'Style') + st.property + (tab === 'normal' ? '' : String(label ? label[1] : tab).replace(/\s+/g, ''));
+      let name = stem;
+      for (let n = 2; keys.has(name); n++) name = stem + n;
+      d.draft = { prop: st.property, tab, name, light: cur, dark: suggestDarkTone(cur), mode: 'one' };
+    }
+    const mode = themed ? 'themes' : d.draft.mode;
+
+    // head: what it is, the switch, and the close button
+    const head = el('div', 'cs-color-top');
+    head.appendChild(el('span', 'cs-color-title', st.property));
+    const seg = el('div', 'cs-seg cs-color-mode');
+    seg.setAttribute('role', 'radiogroup');
+    seg.setAttribute('aria-label', 'Color for the themes');
+    for (const [k, text, tip] of [['one', 'One color', 'The same color in the light and the dark theme'], ['themes', 'Light and dark', 'A tone for each theme, saved as a resource']]) {
+      const sb = csBtn('cs-segb class-color-mode' + (mode === k ? ' on' : ''), text, tip);
+      sb.dataset.mode = k;
+      sb.setAttribute('role', 'radio');
+      sb.setAttribute('aria-checked', String(mode === k));
+      sb.addEventListener('click', () => {
+        if (k === mode) return;
+        if (themed) { d.draft = null; edit(st.property, cur); return; }
+        d.draft.mode = k;
+        drawClassDialog();
+      });
+      seg.appendChild(sb);
+    }
+    head.appendChild(seg);
+    const x = csBtn('cs-ib class-color-close', '\u00d7', 'Close');
+    x.setAttribute('aria-label', 'Close the ' + st.property + ' color');
+    x.addEventListener('click', () => closeColorCard(d));
+    head.appendChild(x);
+    box.appendChild(head);
+
     if (themed) {
       const src = themed.res.source || 'App.axaml';
-      const head = el('div', 'cs-color-head');
+      const meta = el('div', 'cs-color-head');
       const nm = el('div', 'cs-res-line');
       nm.appendChild(document.createTextNode('Resource '));
       nm.appendChild(el('b', 'mono', themed.key));
-      head.appendChild(nm);
+      meta.appendChild(nm);
       const n = usedBy(themed.key);
-      head.appendChild(el('div', 'cs-muted', 'Used by ' + n + (n === 1 ? ' property' : ' properties')));
-      box.appendChild(head);
+      meta.appendChild(el('div', 'cs-muted', 'Used by ' + n + (n === 1 ? ' property' : ' properties') + '. A change here changes every one.'));
+      box.appendChild(meta);
+      const pair = el('div', 'cs-tone-pair');
       for (const theme of ['Light', 'Dark']) {
-        box.appendChild(toneCard(theme + ' theme tone', themed.res.themes[theme].value, (v) => send({ type: 'setBrushTone', key: themed.key, theme, value: v, source: src }, themed.key + ' ' + theme.toLowerCase() + ' tone is now ' + v)));
+        pair.appendChild(toneCard(theme + ' theme', themed.res.themes[theme].value, (v) => send({ type: 'setBrushTone', key: themed.key, theme, value: v, source: src }, themed.key + ' ' + theme.toLowerCase() + ' tone is now ' + v)));
       }
+      box.appendChild(pair);
       const row = el('div', 'cs-actions');
       const sug = csBtn('cs-tb class-suggest', 'Suggest dark from light');
       sug.addEventListener('click', () => { const v = suggestDarkTone(hexOfValue(themed.res.themes.Light.value)); send({ type: 'setBrushTone', key: themed.key, theme: 'Dark', value: v, source: src }, themed.key + ' dark tone suggested as ' + v); });
@@ -5936,56 +6562,47 @@
       one.addEventListener('click', () => edit(st.property, hexOfValue(themed.res.themes.Light.value)));
       row.appendChild(one);
       box.appendChild(row);
-      return box;
+    } else if (mode === 'one') {
+      box.appendChild(el('div', 'cs-muted', 'The same in the light and the dark theme.'));
+      box.appendChild(toneCard('Both themes', cur, (v) => { d.draft = null; edit(st.property, v); }));
+    } else {
+      const dr = d.draft;
+      box.appendChild(el('div', 'cs-muted', 'Each theme gets its own tone. The preview shows them now; they are written when you save.'));
+      const pair = el('div', 'cs-tone-pair');
+      pair.appendChild(toneCard('Light theme', dr.light, (v) => { dr.light = v; drawClassDialog(); }));
+      pair.appendChild(toneCard('Dark theme', dr.dark, (v) => { dr.dark = v; drawClassDialog(); }));
+      box.appendChild(pair);
+      const sug = csBtn('cs-tb class-suggest-draft', 'Suggest dark from light');
+      sug.addEventListener('click', () => { dr.dark = suggestDarkTone(dr.light); drawClassDialog(); });
+      const sugRow = el('div', 'cs-actions');
+      sugRow.appendChild(sug);
+      box.appendChild(sugRow);
+      const nameRow = el('div', 'cs-name-row');
+      const nl = el('label', 'cs-name-label');
+      nl.appendChild(el('span', 'cs-muted', 'Resource name'));
+      const ni = el('input', 'cs-in mono class-res-name');
+      ni.type = 'text';
+      ni.value = dr.name;
+      ni.dataset.focusKey = 'color-res-name';
+      ni.setAttribute('aria-label', 'Resource name');
+      ni.addEventListener('input', () => { dr.name = ni.value.replace(/[^A-Za-z0-9_]/g, ''); });
+      nl.appendChild(ni);
+      nameRow.appendChild(nl);
+      const err = el('div', 'class-color-err cs-err');
+      const go = csBtn('cs-tb pri class-save-res', 'Save as resource');
+      go.addEventListener('click', () => {
+        const taken = (S.resources || []).some((r) => r.key === dr.name && r.source !== 'Fluent theme');
+        if (!/^[A-Za-z_]\w*$/.test(dr.name)) { err.textContent = 'Use a name of letters and digits, such as PrimaryBackground.'; return; }
+        if (taken) { err.textContent = dr.name + ' is already a resource. Pick another name.'; return; }
+        const name = dr.name;
+        d.draft = null;
+        send({ type: 'saveColorResource', name, light: dr.light, dark: dr.dark, source: rule ? rule.source : file, selector, property: st.property }, st.property + ' now uses resource ' + name + ', light ' + dr.light + ', dark ' + dr.dark);
+      });
+      nameRow.appendChild(go);
+      box.appendChild(nameRow);
+      box.appendChild(err);
     }
-    const cur = hexOfValue(st.value);
-    if (!d.draft || d.draft.prop !== st.property || d.draft.tab !== tab) {
-      const label = STATE_LABELS.find((s) => s[0] === tab);
-      const keys = new Set((S.resources || []).map((r) => r.key));
-      const stem = (d.cls ? d.cls[0].toUpperCase() + d.cls.slice(1) : d.type || 'Style') + st.property + (tab === 'normal' ? '' : String(label ? label[1] : tab).replace(/\s+/g, ''));
-      let name = stem;
-      for (let n = 2; keys.has(name); n++) name = stem + n;
-      d.draft = { prop: st.property, tab, name, light: cur, dark: suggestDarkTone(cur) };
-    }
-    const dr = d.draft;
-    box.appendChild(el('div', 'cs-muted', 'Fixed color, the same in light and dark.'));
-    const pal = el('div', 'cs-swatches');
-    for (const col of TONE_PALETTE) {
-      const s = csBtn('cs-sw' + (cur === col ? ' on' : ''), '');
-      s.style.background = col;
-      s.setAttribute('aria-label', col);
-      s.title = col;
-      s.addEventListener('click', () => { d.draft = null; edit(st.property, col); });
-      pal.appendChild(s);
-    }
-    box.appendChild(pal);
-    const save = el('div', 'cs-callout');
-    save.appendChild(el('div', 'cs-callout-title', 'Different in light and dark?'));
-    save.appendChild(el('div', 'cs-callout-text', 'Save this color as a resource. It starts with this color for the light theme and a matching dark tone you can change.'));
-    save.appendChild(toneCard('Light theme tone', dr.light, (v) => { dr.light = v; }));
-    save.appendChild(toneCard('Dark theme tone', dr.dark, (v) => { dr.dark = v; }));
-    const nameRow = el('div', 'cs-name-row');
-    const ni = el('input', 'cs-in mono class-res-name');
-    ni.type = 'text';
-    ni.value = dr.name;
-    ni.setAttribute('aria-label', 'Resource name');
-    ni.addEventListener('input', () => { dr.name = ni.value.replace(/[^A-Za-z0-9_]/g, ''); });
-    nameRow.appendChild(ni);
-    const err = el('div', 'class-color-err cs-err');
-    const go = csBtn('cs-tb pri class-save-res', 'Save as resource');
-    go.addEventListener('click', () => {
-      const taken = (S.resources || []).some((r) => r.key === dr.name && r.source !== 'Fluent theme');
-      if (!/^[A-Za-z_]\w*$/.test(dr.name)) { err.textContent = 'Use a name of letters and digits, such as PrimaryBackground.'; return; }
-      if (taken) { err.textContent = dr.name + ' is already a resource. Pick another name.'; return; }
-      const name = dr.name;
-      d.draft = null;
-      send({ type: 'saveColorResource', name, light: dr.light, dark: dr.dark, source: rule ? rule.source : file, selector, property: st.property }, st.property + ' now uses resource ' + name + ', light ' + dr.light + ', dark ' + dr.dark);
-    });
-    nameRow.appendChild(go);
-    save.appendChild(nameRow);
-    save.appendChild(err);
-    box.appendChild(save);
-    const refs = (S.resources || []).filter((r) => (r.kind === 'brush' || r.kind === 'color') && r.source !== 'Fluent theme');
+    const refs = (S.resources || []).filter((r) => (r.kind === 'brush' || r.kind === 'color') && r.source !== 'Fluent theme' && (!themed || r.key !== themed.key));
     if (refs.length) {
       const line = el('div', 'cs-chips');
       line.appendChild(el('span', 'cs-muted', 'Or use'));
@@ -6002,6 +6619,16 @@
       box.appendChild(line);
     }
     return box;
+  }
+  /** Closes the colour card of the class studio; a light and dark draft not saved is dropped. */
+  function closeColorCard(d) {
+    if (!d || !d.colorOpen) return false;
+    d.colorOpen = null;
+    d.draft = null;
+    drawClassDialog();
+    const f = document.querySelector('.class-dialog .style-set .style-prop');
+    if (f && document.activeElement === document.body) f.focus();
+    return true;
   }
 
   /** The Animate changes panel: a duration and an easing for each property a state changes. */
@@ -6119,7 +6746,7 @@
     dlg.textContent = '';
     const base = (d.type || '') + (d.cls ? '.' + d.cls : '');
     const node = d.path ? findByPath(S.tree, d.path) : null;
-    const rules = classRules(d.type, d.cls);
+    const rules = classRules(d.type, d.cls, d.compSource ? { only: d.compSource } : S.comp && !S.template ? { except: S.comp.source } : null);
     const panel = d.panel || 'state';
     const stateTab = STATE_PSEUDO[d.state] !== undefined ? d.state : 'normal';
     d.opened = d.opened || [];
@@ -6131,7 +6758,13 @@
     const selector = recSel || base + STATE_PSEUDO[tab];
     const rule = recSel ? (S.resources || []).find((r) => r.kind === 'style' && r.key === recSel) : rules[tab];
     const setters = ((rule && rule.setters) || []).filter((s) => !s.element);
-    const bare = !!(rules.normal && (rules.normal.setters || []).some((s) => s.element && s.property === 'Template'));
+    // a ListBox drops the theme look of its items: the class writes a transparent highlight for each state of ListBox.class ListBoxItem
+    const listItems = d.type === 'ListBox' && !!d.cls;
+    const itemSel = (st) => base + ' ListBoxItem' + st + ' /template/ ContentPresenter#PART_ContentPresenter';
+    const itemBg = (st) => { const r = (S.resources || []).find((x) => x.kind === 'style' && x.key === itemSel(st)); const s = r && (r.setters || []).find((x) => x.property === 'Background'); return s ? s.value : ''; };
+    const bare = listItems
+      ? [':pointerover', ':pressed', ':selected', ':selected:pointerover', ':selected:pressed', ':selected:focus'].every((st) => /^transparent$/i.test(itemBg(st)))
+      : !!(rules.normal && (rules.normal.setters || []).some((s) => s.element && s.property === 'Template'));
     const family = Object.values(rules).find((r) => r.source);
     const file = d.compSource || (family ? family.source : 'App.axaml');
     const stateLabel = (st) => STATE_LABELS.find((s) => s[0] === st)[1];
@@ -6150,7 +6783,7 @@
       const said = value ? property + ' (' + stateLabel(tab) + ') set to ' + value : property + ' removed from ' + stateLabel(tab);
       if (rule) send({ type: 'editStyle', source: rule.source, selector, property, value }, said);
       else if (!value) return;
-      else if (tab === 'normal' && d.type && d.cls && !d.compSource) send({ type: 'addResource', kind: 'styleClass', name: d.cls, control: d.type, property, value }, said);
+      else if (tab === 'normal' && d.type && d.cls && !d.compSource && !S.comp) send({ type: 'addResource', kind: 'styleClass', name: d.cls, control: d.type, property, value }, said);
       else send({ type: 'editStyle', source: file, selector, property, value }, said);
     };
     const ctx = { d, rules, rule, file, selector, tab, base, edit, send };
@@ -6180,12 +6813,34 @@
       inp.dataset.focusKey = key;
       inp.placeholder = 'Value, or pick a resource';
       inp.addEventListener('input', () => { const n = valueSwatch(inp.value); sw.className = n.className + ' cs-sw'; sw.style.background = n.style.background; });
-      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') onCommit(inp.value.trim()); });
-      if (onCommit.onChange) inp.addEventListener('change', () => onCommit(inp.value.trim()));
+      // a colour is taken as Avalonia writes it, #AARRGGBB included, and without its # too
+      const isColorProp = resourceKindsForProp(typeof prop === 'function' ? prop() : prop).includes('brush');
+      const typed = () => { const t = inp.value.trim(); const c = isColorProp ? withHash(t) : t; if (c !== t) inp.value = c; return c; };
+      const err = el('div', 'cs-err');
+      err.setAttribute('role', 'alert');
+      err.hidden = true;
+      const guarded = () => {
+        const t = typed();
+        const msg = valueProblemFor(d.type, typeof prop === 'function' ? prop() : prop, t);
+        err.hidden = !msg; err.textContent = msg;
+        inp.classList.toggle('bad', !!msg);
+        if (!msg) onCommit(t);
+      };
+      inp.addEventListener('input', () => { if (!err.hidden) { const m = valueProblemFor(d.type, typeof prop === 'function' ? prop() : prop, inp.value.trim()); err.hidden = !m; err.textContent = m; inp.classList.toggle('bad', !!m); } });
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') guarded(); });
+      if (onCommit.onChange) inp.addEventListener('change', guarded);
       wrapV.appendChild(sw);
       const th = themedBrush(v);
       if (th) { const dk = valueSwatch(th.res.themes.Dark.value); dk.classList.add('cs-sw'); dk.title = 'Dark: ' + th.res.themes.Dark.value; sw.title = 'Light: ' + th.res.themes.Light.value; sw.style.background = colorToCss(th.res.themes.Light.value) || sw.style.background; wrapV.appendChild(dk); }
       wrapV.appendChild(inp);
+      wrapV.appendChild(err);
+      if ((typeof prop === 'function' ? prop() : prop) === 'FontFamily') {
+        const fb = el('button', 'cs-tb cs-fontpick', 'Fonts');
+        fb.type = 'button';
+        fb.title = 'Choose from the fonts on this computer or the project, or load a font file';
+        fb.addEventListener('click', () => openFontMenu(fb, { resources: true, current: inp.value, onPick: (val) => { inp.value = val; inp.dispatchEvent(new Event('input')); onCommit(val); } }));
+        wrapV.appendChild(fb);
+      }
       const kinds = resourceKindsForProp(typeof prop === 'function' ? prop() : prop);
       const opts = (S.resources || []).filter((r) => kinds.includes(r.kind));
       if (opts.length) {
@@ -6211,6 +6866,12 @@
     let used = 0;
     if (S.tree && d.type) walk(S.tree, (n) => { if (n.local === d.type && (!d.cls || (n.attrs.Classes || '').split(/\s+/).includes(d.cls))) used++; });
     const head = el('header', 'cs-header');
+    // back to where the studio was opened from: the designer, with the selection as it was
+    const back = csBtn('cs-tb cs-back class-back', '', 'Back to the designer (Esc)');
+    back.setAttribute('aria-label', 'Back to the designer');
+    back.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Back</span>';
+    back.addEventListener('click', () => closeClassDialog());
+    head.appendChild(back);
     head.appendChild(el('span', 'cs-kicker', d.cls ? 'Styled class' : 'Control style'));
     if (d.compSource && S.comp) {
       const crumb = csBtn('cs-tb cs-crumb class-crumb', S.comp.name + ' \u203a', 'Back to ' + S.comp.name);
@@ -6269,12 +6930,41 @@
     };
     // picking one of the class's own states stops recording the component's state: the class itself is edited again
     const go = (patch) => () => { if (recSel && patch.panel === 'state') compSetRec(null); Object.assign(d, patch); d.q = ''; d.pending = null; d.draft = null; drawClassDialog(); };
-    const canBare = !!d.cls && BARE_TYPES.includes(d.type);
+    const canBare = !!d.cls && (BARE_TYPES.includes(d.type) || d.type === 'ListBox');
     group('Default look');
     node2('class-default', 'Theme look', canBare ? { text: bare ? 'Removed' : 'On', color: bare ? '#e2c08d' : '#8fd19e' } : { text: 'Fixed' }, panel === 'default', go({ panel: 'default' }));
     group('States');
     const all = statesFor(d.type, Object.keys(rules));
     const listed = all.filter(([st]) => st === 'normal' || rules[st] || d.opened.includes(st));
+    // Copy the properties of one state, Paste them into another (of this class or another one)
+    const clip = S.stateClip;
+    const isSource = (st) => clip && clip.type === d.type && clip.cls === d.cls && clip.state === st;
+    const pasteInto = (st) => {
+      if (!clip) return;
+      const target = rules[st];
+      const sel = base + STATE_PSEUDO[st];
+      send({ type: 'editStyle', source: target ? target.source : file, selector: sel, setters: clip.setters.map((s) => ({ property: s.property, value: s.value })) }, 'Pasted ' + clip.setters.length + (clip.setters.length === 1 ? ' property' : ' properties') + ' from ' + clip.label + ' into ' + stateLabel(st));
+      if (!d.opened.includes(st)) d.opened.push(st);
+      S.stateClip = null;
+      Object.assign(d, { panel: 'state', state: st, q: '', pending: null, draft: null });
+      drawClassDialog();
+    };
+    const copyFrom = (st) => {
+      const r = rules[st];
+      const setters = ((r && r.setters) || []).filter((s) => !s.element && s.property);
+      if (!setters.length) return;
+      S.stateClip = { type: d.type, cls: d.cls, state: st, label: (d.cls ? base : d.type) + ' ' + stateLabel(st), setters: setters.map((s) => ({ property: s.property, value: s.value })) };
+      drawClassDialog();
+      const first = document.querySelector('.class-dialog .cs-clip .class-paste-into');
+      if (first) first.focus();
+    };
+    const stateMenu = (st, n) => (e) => {
+      e.preventDefault();
+      const items = [];
+      if (n) items.push({ label: 'Copy properties', hint: n + (n === 1 ? ' value' : ' values'), run: () => copyFrom(st) });
+      if (clip && !isSource(st)) items.push({ label: 'Paste properties', hint: 'from ' + clip.label, run: () => pasteInto(st) });
+      if (items.length) showContextMenu(e.clientX, e.clientY, items);
+    };
     for (const [st] of listed) {
       const r = rules[st];
       const n = r && r.setters ? r.setters.filter((s) => !s.element).length : 0;
@@ -6283,9 +6973,48 @@
       b.setAttribute('aria-selected', panel === 'state' && st === tab ? 'true' : 'false');
       b.dataset.state = st;
       b.title = base + STATE_PSEUDO[st] + (n ? ' (' + n + ' set)' : ', nothing set yet');
+      if (recSel) continue;
+      // the row: the state, then Copy (or Paste while something is copied) on the right
+      const row = el('div', 'cs-state-row' + (isSource(st) ? ' copied' : ''));
+      nav.insertBefore(row, b);
+      row.appendChild(b);
+      b.addEventListener('contextmenu', stateMenu(st, n));
+      const act = clip && !isSource(st)
+        ? csBtn('cs-state-act class-state-paste', 'Paste', 'Paste ' + clip.setters.length + ' from ' + clip.label + ' into ' + stateLabel(st))
+        : n ? csBtn('cs-state-act class-state-copy' + (isSource(st) ? ' on' : ''), isSource(st) ? 'Copied' : 'Copy', 'Copy the ' + n + ' properties of ' + stateLabel(st)) : null;
+      if (act) {
+        act.dataset.state = st;
+        act.setAttribute('aria-label', act.title);
+        act.addEventListener('click', (e) => { e.stopPropagation(); if (act.classList.contains('class-state-paste')) pasteInto(st); else if (!isSource(st)) copyFrom(st); });
+        row.appendChild(act);
+      }
+    }
+    // while something is copied: where it can go, the states not added yet included
+    if (clip && !recSel) {
+      const box = el('div', 'cs-clip');
+      box.setAttribute('role', 'group');
+      box.setAttribute('aria-label', 'Paste copied properties');
+      const line = el('div', 'cs-clip-line');
+      line.appendChild(el('span', 'cs-clip-text', 'Copied ' + clip.setters.length + (clip.setters.length === 1 ? ' property' : ' properties') + ' from ' + clip.label));
+      const cancel = csBtn('cs-ib class-clip-cancel', '\u00d7', 'Forget what was copied');
+      cancel.setAttribute('aria-label', 'Forget what was copied');
+      cancel.addEventListener('click', () => { S.stateClip = null; drawClassDialog(); });
+      line.appendChild(cancel);
+      box.appendChild(line);
+      const targets = el('div', 'cs-chips');
+      for (const [st] of all) {
+        if (isSource(st)) continue;
+        const ch = csBtn('cs-chip class-paste-into', stateLabel(st), 'Paste into ' + base + STATE_PSEUDO[st]);
+        ch.dataset.state = st;
+        ch.addEventListener('click', () => pasteInto(st));
+        targets.appendChild(ch);
+      }
+      box.appendChild(el('div', 'cs-clip-hint', 'Paste into'));
+      box.appendChild(targets);
+      nav.appendChild(box);
     }
     const more = all.filter(([st]) => !listed.some((l) => l[0] === st));
-    if (more.length) {
+    if (more.length && !(clip && !recSel)) {
       const chips = el('div', 'cs-chips cs-nav-chips');
       for (const [st] of more) {
         const ch = csBtn('cs-chip dash class-state-add', '+ ' + stateLabel(st), 'Add a ' + stateLabel(st).toLowerCase() + ' state to ' + base);
@@ -6308,7 +7037,6 @@
     node2('class-trans-node', 'Animate changes', { text: nTrans + (nTrans === 1 ? ' property' : ' properties') }, panel === 'trans', go({ panel: 'trans' }));
     const animNow = rules.normal && rules.normal.animation ? rules.normal.animation.preset : 'none';
     node2('class-anim-node', 'When class is added', { text: animNow === 'none' ? 'None' : animNow === 'custom' ? 'Custom' : (PRESET_LABELS.find((p) => p[0] === animNow) || [0, animNow])[1] }, panel === 'added', go({ panel: 'added' }));
-    nav.appendChild(el('div', 'cs-nav-foot', 'Every change is saved as you make it. The activity list shows what was written.'));
     main.appendChild(nav);
 
     // ---- centre: the control in both themes, and what was written
@@ -6341,7 +7069,9 @@
       p.appendChild(el('div', 'cs-pane-label', label));
       const prev = S.theme;
       S.theme = theme;
-      try { p.appendChild(previewControl(d.type, d.cls, recSel ? 'normal' : tab, recSel ? ruleAttrs(rule) : null)); } finally { S.theme = prev; }
+      const dr = d.draft && d.draft.mode === 'themes' && d.colorOpen === d.draft.prop && d.draft.tab === tab ? d.draft : null;
+      const over = Object.assign({}, recSel ? ruleAttrs(rule) : {}, dr ? { [dr.prop]: theme === 'dark' ? dr.dark : dr.light } : {});
+      try { p.appendChild(previewControl(d.type, d.cls, recSel ? 'normal' : tab, Object.keys(over).length ? over : null)); } finally { S.theme = prev; }
       panes.appendChild(p);
       return p;
     };
@@ -6383,7 +7113,7 @@
         headRow.appendChild(el('span', 'cs-banner-text', 'The ' + node.local + ' sets ' + locals.join(', ') + ' on itself.'));
         if (locals.length > 1) {
           const all2 = csBtn('cs-tb class-move-all', 'Move all', 'Move ' + locals.join(', ') + ' into ' + base);
-          all2.addEventListener('click', () => send({ type: 'moveToClass', path: node.path, cls: d.cls, props: locals }, 'Moved ' + locals.join(', ') + ' into ' + base));
+          all2.addEventListener('click', () => send({ type: 'moveToClass', path: node.path, cls: d.cls, props: locals, source: rule ? rule.source : file }, 'Moved ' + locals.join(', ') + ' into ' + base));
           headRow.appendChild(all2);
         }
         own.appendChild(headRow);
@@ -6392,7 +7122,7 @@
           line.appendChild(el('span', 'cs-banner-prop', p));
           line.appendChild(el('span', 'class-local-val mono', own[p]));
           const mv = csBtn('cs-tb class-move', 'Move to .' + d.cls, 'Take ' + p + ' off this ' + node.local + ' and set it on ' + base);
-          mv.addEventListener('click', () => send({ type: 'moveToClass', path: node.path, cls: d.cls, props: [p] }, 'Moved ' + p + ' into ' + base));
+          mv.addEventListener('click', () => send({ type: 'moveToClass', path: node.path, cls: d.cls, props: [p], source: rule ? rule.source : file }, 'Moved ' + p + ' into ' + base));
           line.appendChild(mv);
           own.appendChild(line);
         }
@@ -6491,7 +7221,9 @@
 
     if (panel === 'default') {
       side.appendChild(el('div', 'cs-text', canBare
-        ? (d.type === 'TextBox'
+        ? (d.type === 'ListBox'
+          ? 'The Fluent theme highlights the items of a ListBox on hover, press and selection, also the ones made from ItemsSource. Remove it to show no highlight, then style your own with the item template. Put this class on the ListBox.'
+          : d.type === 'TextBox'
           ? 'The Fluent theme draws a background, border, padding and minimum size on a TextBox, and changes the border on hover and focus. Remove it to keep only the text and its placeholder. Your own values and states still apply.'
           : 'The Fluent theme draws a background, border, padding and minimum size on a ' + d.type + ', and changes them on hover and press. Remove it to start from the content alone. Your own values and states still apply.')
         : 'This ' + (d.cls ? 'class' : 'style') + ' sits on top of the theme look, so values it does not set come from the Fluent theme. Only a style class of a control that shows content, such as a Button or a TextBox, can drop the theme look.'));
@@ -6499,13 +7231,14 @@
         const seg = el('div', 'cs-seg');
         const keep = csBtn('cs-segb class-bare-keep' + (bare ? '' : ' on'), 'Keep theme look', 'Take the template out of ' + base + ', and the starting values it added');
         const drop = csBtn('cs-segb class-bare-go' + (bare ? ' on' : ''), 'Remove default look', 'Give ' + base + ' a template that is only its content, with no background, border or padding to start from');
-        keep.addEventListener('click', () => { if (bare) send({ type: 'editStyle', source: rule ? rule.source : file, selector: base, bare: false }, 'Theme look restored'); });
-        drop.addEventListener('click', () => { if (!bare) send({ type: 'editStyle', source: rules.normal ? rules.normal.source : file, selector: base, bare: true }, 'Default look removed, a plain template was written'); });
+        const flag = listItems ? 'itemsBare' : 'bare';
+        keep.addEventListener('click', () => { if (bare) send({ type: 'editStyle', source: rule ? rule.source : file, selector: base, [flag]: false }, 'Theme look restored'); });
+        drop.addEventListener('click', () => { if (!bare) send({ type: 'editStyle', source: rules.normal ? rules.normal.source : file, selector: base, [flag]: true }, listItems ? 'Item highlight removed' : 'Default look removed, a plain template was written'); });
         seg.appendChild(keep);
         seg.appendChild(drop);
         side.appendChild(seg);
         side.appendChild(el('div', 'cs-text ' + (bare ? 'warn' : 'good'), bare
-          ? 'Done: the class has a template that is only its content. No theme hover, pressed or selected effect, and no theme padding or border.'
+          ? (listItems ? 'Done: the items of a ListBox with this class show no theme highlight on hover, press or selection.' : 'Done: the class has a template that is only its content. No theme hover, pressed or selected effect, and no theme padding or border.')
           : 'The class sits on top of the theme look, so unset values come from Fluent.'));
       }
     }
@@ -6529,6 +7262,20 @@
         const sw = (v) => { const s = el('span', 'cs-sw'); s.style.background = colorToCss(v) || 'transparent'; return s; };
         if (r.themes && r.themes.Light && r.themes.Dark) { line.appendChild(sw(r.themes.Light.value)); line.appendChild(sw(r.themes.Dark.value)); }
         else line.appendChild(sw(r.value));
+        // delete: the extension asks first, and says how many uses in the project would lose it
+        const del = () => { if (d.resOpen === r.key) d.resOpen = null; send({ type: 'deleteResource', what: 'resource', key: r.key, source: r.source || 'App.axaml' }, 'Asked to delete ' + r.key); };
+        const x = csBtn('cs-ib class-x class-res-delete', '\u00d7', 'Delete ' + r.key + ' from ' + (r.source || 'App.axaml'));
+        x.setAttribute('aria-label', x.title);
+        x.addEventListener('click', (e) => { e.stopPropagation(); del(); });
+        line.appendChild(x);
+        row.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          showContextMenu(e.clientX, e.clientY, [
+            { label: open ? 'Close' : 'Edit tones', run: () => { d.resOpen = open ? null : r.key; drawClassDialog(); } },
+            '-',
+            { label: 'Delete ' + r.key, danger: true, run: del },
+          ]);
+        });
         row.appendChild(line);
         if (open) {
           const box = el('div', 'cs-color');
@@ -6554,6 +7301,13 @@
             use.appendChild(ch);
           }
           box.appendChild(use);
+          const n = uses(r.key);
+          const delRow = el('div', 'cs-actions cs-res-danger');
+          const delBtn = csBtn('cs-tb dng class-res-delete-full', 'Delete resource', 'Delete ' + r.key + ' from ' + (r.source || 'App.axaml'));
+          delBtn.addEventListener('click', () => { d.resOpen = null; send({ type: 'deleteResource', what: 'resource', key: r.key, source: r.source || 'App.axaml' }, 'Asked to delete ' + r.key); });
+          delRow.appendChild(delBtn);
+          if (n) delRow.appendChild(el('span', 'cs-muted', 'This class uses it in ' + n + (n === 1 ? ' property' : ' properties') + '; they would have no color.'));
+          box.appendChild(delRow);
           row.appendChild(box);
         }
         side.appendChild(row);
@@ -6652,9 +7406,131 @@
       const m = /^([A-Za-z_]\w*)?\.([A-Za-z_][\w-]*)(:[\w-]+)?$/.exec(r.key);
       if (!m || m[3]) continue;
       if (m[1] && m[1] !== typeName) continue;
-      if (!out.has(m[2])) out.set(m[2], { name: m[2], detail: (m[1] || 'any control') + ': ' + (r.value || '') });
+      if (out.has(m[2])) continue;
+      // where it works: only inside this component, or the file it is saved in
+      const own = S.comp && !S.template && sameSource(r.source, S.comp.source);
+      const where = own ? 'Only inside ' + S.comp.name : String(r.source || 'App.axaml').split(/[\\/]/).pop();
+      out.set(m[2], { name: m[2], forType: m[1] || '', where, own: !!own });
     }
     return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /**
+   * The Classes field: a chip per class with its remove button, then a field to add one. Typing shows the classes
+   * that fit the control, each with where it works, and offers a new name as it is typed. Returns the add field.
+   */
+  function classPicker(cell, row, v0, commit, typeName) {
+    const box = el('div', 'cls-field');
+    const chips = el('div', 'cls-chips');
+    const add = el('input', 'cls-add');
+    add.type = 'text';
+    add.spellcheck = false;
+    add.setAttribute('aria-label', 'Add a class');
+    add.setAttribute('role', 'combobox');
+    add.setAttribute('aria-autocomplete', 'list');
+    add.setAttribute('aria-expanded', 'false');
+    box.appendChild(chips);
+    box.appendChild(add);
+    cell.appendChild(box);
+    let cur = [];
+    let mixed = false;
+    let pop = null;
+    let active = 0;
+    let opts = [];
+    const set = (list) => commit(list.join(' '));
+    const draw = (v) => {
+      mixed = !!v.mixed;
+      cur = mixed ? [] : String(v.value || '').split(/\s+/).filter(Boolean);
+      chips.textContent = '';
+      for (const c of cur) {
+        const chip = el('span', 'cls-chip');
+        chip.appendChild(el('span', 'cls-chip-name', c));
+        const x = el('button', 'cls-chip-x', '\u00d7');
+        x.type = 'button';
+        x.setAttribute('aria-label', 'Remove class ' + c);
+        x.addEventListener('click', (e) => { e.stopPropagation(); set(cur.filter((k) => k !== c)); });
+        chip.appendChild(x);
+        chips.appendChild(chip);
+      }
+      add.placeholder = mixed ? 'Mixed' : cur.length ? 'Add' : 'Add a class';
+    };
+    const closePop = () => {
+      if (pop) pop.remove();
+      pop = null;
+      add.setAttribute('aria-expanded', 'false');
+      add.removeAttribute('aria-activedescendant');
+    };
+    const pick = (name) => {
+      if (!name) return;
+      const next = mixed ? [name] : cur.includes(name) ? cur : cur.concat([name]);
+      add.value = '';
+      closePop();
+      set(next);
+    };
+    const openPop = () => {
+      const q = add.value.trim();
+      const have = new Set(cur);
+      const fits = applicableClasses(typeName).filter((c) => !have.has(c.name) && (!q || c.name.toLowerCase().includes(q.toLowerCase())));
+      opts = fits.map((c) => ({ name: c.name, where: c.where, own: c.own, forType: c.forType }));
+      if (q && /^[A-Za-z_][\w-]*$/.test(q) && !opts.some((o) => o.name === q) && !have.has(q)) opts.push({ name: q, fresh: true });
+      if (!pop) {
+        pop = el('div', 'cls-pop');
+        pop.id = 'cls-pop';
+        pop.setAttribute('role', 'listbox');
+        pop.setAttribute('aria-label', 'Classes for ' + (typeName || 'this control'));
+        document.getElementById('app').appendChild(pop);
+      }
+      pop.textContent = '';
+      const r = box.getBoundingClientRect();
+      // under the field, as wide as it, kept inside the window
+      const w = Math.max(200, r.width);
+      pop.style.width = w + 'px';
+      pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+      pop.style.top = r.bottom + 4 + 'px';
+      if (!opts.length) pop.appendChild(el('div', 'cls-empty', q ? 'Use letters, digits and dashes.' : 'No classes for ' + (typeName || 'this control') + ' yet. Type a name to add one.'));
+      active = Math.min(active, Math.max(0, opts.length - 1));
+      opts.forEach((o, i) => {
+        const b = el('button', 'cls-opt' + (i === active ? ' on' : '') + (o.fresh ? ' fresh' : ''));
+        b.type = 'button';
+        b.id = 'cls-opt-' + i;
+        b.setAttribute('role', 'option');
+        b.setAttribute('aria-selected', String(i === active));
+        b.appendChild(el('span', 'cls-opt-name', o.fresh ? 'Add \u201c' + o.name + '\u201d' : o.name));
+        b.appendChild(el('span', 'cls-opt-where' + (o.own ? ' own' : ''), o.fresh ? 'no style yet' : o.where));
+        b.addEventListener('mousedown', (e) => e.preventDefault());
+        b.addEventListener('click', () => pick(o.name));
+        pop.appendChild(b);
+      });
+      add.setAttribute('aria-expanded', 'true');
+      if (opts.length) add.setAttribute('aria-activedescendant', 'cls-opt-' + active);
+    };
+    add.addEventListener('focus', () => { active = 0; openPop(); });
+    add.addEventListener('input', () => { active = 0; openPop(); });
+    add.addEventListener('blur', () => setTimeout(closePop, 0));
+    add.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!pop) openPop();
+        if (opts.length) { active = (active + (e.key === 'ArrowDown' ? 1 : opts.length - 1)) % opts.length; openPop(); }
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const typed = add.value.trim();
+        if (pop && opts[active]) pick(opts[active].name);
+        else if (/^[A-Za-z_][\w-]*$/.test(typed)) pick(typed);
+      } else if (e.key === 'Escape') {
+        if (pop) { e.stopPropagation(); closePop(); }
+      } else if (e.key === 'Backspace' && !add.value && cur.length) {
+        set(cur.slice(0, -1));
+      } else if (e.key === ' ' || e.key === ',') {
+        // a space or comma ends a class name
+        const typed = add.value.trim();
+        if (typed) { e.preventDefault(); if (/^[A-Za-z_][\w-]*$/.test(typed)) pick(typed); }
+      }
+    });
+    box.addEventListener('mousedown', (e) => { if (e.target === box || e.target === chips) { e.preventDefault(); add.focus(); } });
+    row.clsRefresh = (v) => draw(v);
+    draw(v0);
+    return add;
   }
 
   function propRow(p, nodes, isLocked) {
@@ -6690,28 +7566,15 @@
       const wrap = el('div', 'pg-color');
       const sw = el('input', 'pg-swatch'); sw.type = 'color';
       const css = colorToCss(v.value);
-      sw.value = toHex6(css) || '#000000';
+      sw.value = rgbHex(v.value) || toHex6(css) || '#000000';
       input = el('input', 'pg-input'); input.type = 'text'; input.value = v.value || '';
-      input.addEventListener('change', () => commit(input.value.trim()));
-      sw.addEventListener('input', () => { input.value = sw.value; });
-      sw.addEventListener('change', () => { commit(sw.value.toUpperCase()); });
+      input.addEventListener('change', () => { commit(withHash(input.value.trim())); });
+      sw.addEventListener('input', () => { input.value = withRgb(v.value, sw.value); });
+      sw.addEventListener('change', () => { commit(withRgb(v.value, sw.value)); });
       wrap.appendChild(sw); wrap.appendChild(input);
       cell.appendChild(wrap);
     } else if (p.name === 'Classes') {
-      // free text with suggestions: the style classes that apply to this control type (Button.x, or a bare .x)
-      input = el('input', 'pg-input');
-      input.type = 'text';
-      input.value = v.mixed ? '' : v.value || '';
-      if (v.mixed) input.placeholder = 'Mixed';
-      const list = el('datalist');
-      list.id = 'classes-' + (nodes[0] ? nodes[0].local : 'x');
-      for (const c of applicableClasses(nodes[0] ? nodes[0].local : '')) {
-        const o = el('option'); o.value = c.name; o.label = c.detail; list.appendChild(o);
-      }
-      input.setAttribute('list', list.id);
-      input.addEventListener('change', () => commit(input.value.trim().split(/\s+/).filter(Boolean).join(' ')));
-      cell.appendChild(input);
-      cell.appendChild(list);
+      input = classPicker(cell, row, v, commit, nodes[0] ? nodes[0].local : '');
     } else if (p.kind === 'image') {
       const wrap = el('div', 'pg-color');
       input = el('input', 'pg-input'); input.type = 'text'; input.value = v.value || '';
@@ -6797,6 +7660,17 @@
     const isGrad = nodes.length === 1 && nodes[0].gradients && nodes[0].gradients[p.name];
     if (isLocked && input) { input.disabled = true; input.title = isGrad ? 'A gradient. Use the gradient button to edit it.' : 'Defined through a property element. Edit it in the AXAML source.'; }
     if (!cell.contains(input)) cell.appendChild(input);
+    // IsVisible inside a drawer: one switch for "only while the drawer is open", for icon only compact drawers
+    if (p.name === 'IsVisible' && nodes.length && nodes.every(inDrawerPage) && !isLocked) {
+      const lab = el('label', 'pg-whenopen');
+      const chk = el('input'); chk.type = 'checkbox';
+      chk.checked = !v.mixed && String(v.value || '').replace(/\s/g, '') === WHEN_OPEN.replace(/\s/g, '');
+      chk.addEventListener('change', () => setProps(selectedNodes().map((n) => n.path), { IsVisible: chk.checked ? WHEN_OPEN : null }));
+      lab.appendChild(chk);
+      lab.appendChild(document.createTextNode(' Only while the drawer is open'));
+      lab.title = 'Hides it when a Compact drawer is closed, so a title can disappear and leave just the icon';
+      cell.appendChild(lab);
+    }
     row.appendChild(label);
     row.appendChild(cell);
     const desc = () => { $('#props-desc').textContent = ''; $('#props-desc').appendChild(el('b', '', p.name)); $('#props-desc').appendChild(el('div', '', p.desc + (p.default !== undefined ? ` Default: ${p.default}.` : ''))); };
@@ -7148,6 +8022,13 @@
     const body = el('div', 'cm-body');
     pop.appendChild(body);
     const pick = (v) => { closeColorMenu(); opts.onPick(v); };
+    // a font file from the computer is copied into the project (Assets/Fonts) and used as soon as it is in
+    const load = el('button', 'cm-item fm-load');
+    load.type = 'button';
+    load.textContent = 'Load a font file...';
+    load.title = 'Copy a .ttf or .otf into the project and use it';
+    load.addEventListener('click', () => { S.fontPickCb = opts.onPick; closeColorMenu(); vscode.postMessage({ type: 'importFont' }); });
+    pop.appendChild(load);
     const item = (cls, family, label, sub, value, on) => {
       const b = el('button', 'cm-item fm-item ' + cls + (on ? ' on' : ''));
       b.type = 'button';
@@ -7185,9 +8066,15 @@
       if (mine.length) { const box = section('Your font resources'); mine.forEach((r) => box.appendChild(item('fm-res', r.value, r.key, r.value, '{DynamicResource ' + r.key + '}', r.key === curKey))); }
       const proj = (S.projectFonts || []).filter((f) => hit(f.family) || hit(f.value));
       if (proj.length) { const box = section('In this project'); proj.forEach((f) => box.appendChild(item('fm-project', f.value, f.family, f.value.replace(/#.*$/, ''), f.value, current === f.value))); }
-      const names = common.filter(hit);
+      const sys = (S.systemFonts || []).filter(hit);
+      const sysShown = sys.slice(0, q ? 200 : 400);
+      if (sysShown.length) {
+        const box = section('On this computer' + (sys.length > sysShown.length ? ' (' + sysShown.length + ' of ' + sys.length + ', search for more)' : ''));
+        sysShown.forEach((n) => box.appendChild(item('fm-system', n, n, '', n, current.toLowerCase() === n.toLowerCase())));
+      }
+      const names = common.filter((n) => hit(n) && !(S.systemFonts || []).some((x) => x.toLowerCase() === n.toLowerCase()));
       if (names.length) { const box = section('Common fonts'); names.forEach((n) => box.appendChild(item('fm-common', n, n, '', n, current.toLowerCase() === n.toLowerCase()))); }
-      const exact = [...res.map((r) => r.key), ...(S.projectFonts || []).map((f) => f.family), ...common].some((n) => n.toLowerCase() === q);
+      const exact = [...res.map((r) => r.key), ...(S.projectFonts || []).map((f) => f.family), ...(S.systemFonts || []), ...common].some((n) => n.toLowerCase() === q);
       if (typed && !exact && FONT_VALUE_RE.test(typed)) {
         const box = el('div', 'cm-list');
         body.insertBefore(box, body.firstChild);
@@ -7403,7 +8290,7 @@
         list.appendChild(row);
       });
       summary.textContent = st.rows.length ? st.rows.length + (st.rows.length === 1 ? ' font' : ' fonts') + ' on the list' : 'The list is empty';
-      create.textContent = st.rows.length ? 'Create ' + st.rows.length : 'Create';
+      create.textContent = 'Create';
       create.disabled = !st.rows.length;
     };
     const addFromForm = () => {
@@ -7507,13 +8394,28 @@
     sel.classList.toggle('is-bound', !!m);
   }
 
+  function namedHex(name) {
+    if (!name || !/^[a-z]+$/i.test(String(name).trim())) return null;
+    try {
+      const ctx = namedHex._ctx || (namedHex._ctx = document.createElement('canvas').getContext('2d'));
+      if (!ctx) return null;
+      ctx.fillStyle = '#000000';
+      ctx.fillStyle = String(name).trim();
+      const v = ctx.fillStyle;
+      if (/^#[0-9a-f]{6}$/i.test(v)) return v.toLowerCase();
+      const m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(v);
+      if (m) return '#' + [m[1], m[2], m[3]].map((x) => (+x).toString(16).padStart(2, '0')).join('');
+    } catch {}
+    return null;
+  }
   function toHex6(css) {
     if (!css) return null;
-    if (/^#[0-9a-f]{6}$/i.test(css)) return css;
-    if (/^#[0-9a-f]{3}$/i.test(css)) return '#' + css.slice(1).split('').map((c) => c + c).join('');
-    const m = /^rgba?\((\d+),(\d+),(\d+)/.exec(css);
+    const s = String(css).trim();
+    if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
+    if (/^#[0-9a-f]{3}$/i.test(s)) return '#' + s.slice(1).split('').map((c) => c + c).join('').toLowerCase();
+    const m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(s);
     if (m) return '#' + [m[1], m[2], m[3]].map((x) => (+x).toString(16).padStart(2, '0')).join('');
-    return null;
+    return namedHex(s);
   }
 
   function updatePropValues(nodes) {
@@ -7527,7 +8429,14 @@
         const nv = v.value || '';
         if (inp.value !== nv) inp.value = nv;
       });
+      row.querySelectorAll('.pg-swatch').forEach((sw) => {
+        if (document.activeElement === sw) return;
+        const css = colorToCss(v.value);
+        const hex = (rgbHex(v.value) || toHex6(css) || '#000000').toLowerCase();
+        if (sw.value.toLowerCase() !== hex) sw.value = hex;
+      });
       row.querySelectorAll('.pg-res').forEach((sel) => { if (document.activeElement !== sel) fillResourceSelect(sel, sel.dataset.kind, v); });
+      if (row.clsRefresh) row.clsRefresh(v);
       row.querySelectorAll('.cm-trigger').forEach((b) => (b.dataset.kind === 'font' ? setFontTriggerLabel(b, v) : setTriggerLabel(b, v)));
       const bs = row.querySelector('.pg-bind');
       if (bs && document.activeElement !== bs) fillBindSelect(bs, v);
@@ -7640,7 +8549,7 @@
     const msg = el('div', 'bd-note');
     const submit = () => {
       const n = name.value.trim();
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) { msg.textContent = 'Use a valid C# name, such as Save.'; return; }
+      { const kp = csNameProblem(n, 'Save'); if (kp) { msg.textContent = kp; return; } }
       vscode.postMessage({ type: 'addCommand', name: n });
       name.value = '';
       msg.textContent = '';
@@ -7675,7 +8584,7 @@
     two.appendChild(el('span', '', ' Two way'));
     const submit = () => {
       const n = name.value.trim();
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) { msg.textContent = 'Use a valid C# name, such as Padding.'; return; }
+      { const kp = csNameProblem(n, 'Padding'); if (kp) { msg.textContent = kp; return; } }
       vscode.postMessage({ type: kind === 'styled' ? 'addStyledProperty' : 'addAttachedProperty', name: n, valueType: type.value, ...(kind === 'styled' ? { twoWay: twoBox.checked } : {}) });
       name.value = '';
       msg.textContent = '';
@@ -7748,7 +8657,7 @@
     const submit = () => {
       const n = name.value.trim();
       if (!ctl.value || !prop.value) { msg.textContent = 'This view has no control with a property to expose.'; return; }
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) { msg.textContent = 'Use a valid C# name, such as SearchValue.'; return; }
+      { const kp = csNameProblem(n, 'SearchValue'); if (kp) { msg.textContent = kp; return; } }
       const node = nodes().find((x) => x.path === ctl.value);
       const def = exposableProps(node).find((p) => p.name === prop.value);
       vscode.postMessage({ type: 'exposeProperty', path: ctl.value, prop: prop.value, name: n, valueType: EXPOSE_TYPES[def.kind], twoWay: twoBox.checked });
@@ -7811,9 +8720,25 @@
     name.placeholder = 'Name, for example Title';
     const type = el('select', 'pg-input');
     for (const t of PROPERTY_TYPES) { const o = el('option', '', t); o.value = t; type.appendChild(o); }
-    const other = el('input', 'pg-input');
+    // Other... reveals a box for any class or a collection of one
+    const otherOpt = el('option', '', 'Other...');
+    otherOpt.value = '__other';
+    type.appendChild(otherOpt);
+    const other = el('input', 'pg-input bd-othertype');
     other.type = 'text';
-    other.placeholder = 'Or another type, for example TodoTask';
+    other.placeholder = 'Type, for example TodoTask or ObservableCollection<NavItem>';
+    other.setAttribute('aria-label', 'Other type');
+    other.hidden = true;
+    // known model classes of the project and the list wrappers, offered while typing
+    const otherDl = el('datalist');
+    otherDl.id = 'bd-othertypes';
+    const modelNames = Object.keys((S.bindables && S.bindables.types) || {});
+    [...modelNames, ...modelNames.map((m) => 'ObservableCollection<' + m + '>'), 'ObservableCollection<string>', 'List<string>'].forEach((t) => { const o = el('option'); o.value = t; otherDl.appendChild(o); });
+    other.setAttribute('list', otherDl.id);
+    type.addEventListener('change', () => {
+      other.hidden = type.value !== '__other';
+      if (!other.hidden) other.focus();
+    });
     const add = el('button', 'pg-btn', 'Add property');
     const msg = el('div', 'bd-note');
     toggle.addEventListener('click', () => {
@@ -7822,19 +8747,25 @@
     });
     const submit = () => {
       const n = name.value.trim();
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) { msg.textContent = 'Use a valid C# name, such as Title.'; return; }
-      const t = other.value.trim() || type.value;
+      { const kp = csNameProblem(n, 'Title'); if (kp) { msg.textContent = kp; return; } }
+      const t = type.value === '__other' ? other.value.trim() : type.value;
+      if (!t) { msg.textContent = 'Type the type to use, such as TodoTask.'; other.focus(); return; }
+      if (!/^(?:[A-Za-z_][\w.]*\??|(?:[A-Za-z_][\w.]*\.)?(?:ObservableCollection|List|BindingList|AvaloniaList)<\s*[A-Za-z_][\w.]*\??\s*>)$/.test(t) || CS_KEYWORDS.has(t) && !/^(bool|int|string|double|decimal|float|long|short|byte|char|object)$/.test(t)) { msg.textContent = 'Use a class name, or a list of one, such as ObservableCollection<NavItem>.'; other.focus(); return; }
       vscode.postMessage({ type: 'addProperty', name: n, valueType: t });
       name.value = '';
       other.value = '';
+      type.value = PROPERTY_TYPES[0];
+      other.hidden = true;
       msg.textContent = '';
       form.style.display = 'none';
     };
     add.addEventListener('click', submit);
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    other.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
     form.appendChild(name);
     form.appendChild(type);
     form.appendChild(other);
+    form.appendChild(otherDl);
     form.appendChild(add);
     box.appendChild(toggle);
     box.appendChild(form);
@@ -7850,13 +8781,12 @@
   function buildBindingRows(host, nodes) {
     const bs = bindContext();
     if (!bs || (!bs.members.length && !S.template)) {
-      // a code-behind class with no properties yet still gets the form, so the first property can be added here
-      if (bs && (bs.source === 'code-behind' || bs.ownClass)) host.appendChild(propertyCreator());
-      host.appendChild(el('div', 'empty-note', 'No data properties found. Set x:DataType on the root element, or add public properties to the code-behind class.'));
+      // a list can still get an item template to design before there is any data
+      if (nodes.length === 1 && LIST_CONTROLS.has(nodes[0].local) && !S.template) host.appendChild(itemsTools(nodes[0]));
+      host.appendChild(el('div', 'empty-note', 'No data properties found. Set x:DataType on the root element, or add properties in the Code-behind panel (left side).'));
       return;
     }
     host.appendChild(el('div', 'bd-source', S.template && !bs.members.length ? `Data: ${bs.className || 'the item'}, bind to . to show the item itself` : `Data: ${bs.className} (${bs.source}), ${bs.members.length} properties`));
-    if ((bs.source === 'code-behind' || bs.ownClass) && !S.template) host.appendChild(propertyCreator());
     const props = bindingProps(nodes);
     const locked = new Set(nodes.flatMap((n) => n.locked));
     const isBound = (p) => { const v = valueOf(nodes, p.name); return !v.mixed && typeof v.value === 'string' && /^\{/.test(v.value); };
@@ -7985,8 +8915,21 @@
    * A list that has no template gets one made for that class, showing each item with a control of the project
    * typed to it when there is one. A list that has one gets the class as the DataType of its template.
    */
+  /** A template with no item type: a blank item to design, for lists that have no data class yet. */
+  function blankTemplateButtons(n) {
+    const row = el('div', 'bd-blank');
+    row.appendChild(el('div', 'bd-note', 'No data class yet? Start with a blank item and design it now. Bind its fields later.'));
+    const b1 = el('button', 'pg-btn bd-create-blank', 'Create blank ItemTemplate');
+    b1.addEventListener('click', () => vscode.postMessage({ type: 'createItemTemplate', path: n.path, itemType: '' }));
+    const b2 = el('button', 'pg-btn bd-create-blank-edit', 'Create blank and edit in a new window');
+    b2.addEventListener('click', () => vscode.postMessage({ type: 'createItemTemplate', path: n.path, itemType: '', edit: true }));
+    row.appendChild(b1);
+    row.appendChild(b2);
+    return row;
+  }
   function itemTypePicker(n, hasTemplate) {
     const wrap = el('div', 'bd-pick');
+    if (!hasTemplate) wrap.appendChild(blankTemplateButtons(n));
     const state = (S.itemChoice = S.itemChoice && S.itemChoice.path === n.path ? S.itemChoice : { path: n.path, type: '', with: '' });
     const current = n.itemTemplateType || '';
     if (!state.type) state.type = current;
@@ -8077,7 +9020,7 @@
       return box;
     }
     if (!m || m.kind !== 'collection' || !m.itemType) {
-      box.appendChild(el('div', 'bd-note', 'Bind ItemsSource to a collection property below to generate an item template, or pick what the items are.'));
+      box.appendChild(el('div', 'bd-note', 'Start with a blank item, bind ItemsSource to a collection property below, or pick what the items are.'));
       box.appendChild(itemTypePicker(n, false));
       return box;
     }
@@ -8094,6 +9037,7 @@
       box.appendChild(lab);
       box.appendChild(prop);
     }
+    box.appendChild(blankTemplateButtons(n));
     const btn = el('button', 'pg-btn bd-create', 'Create ItemTemplate');
     btn.addEventListener('click', () => vscode.postMessage({ type: 'createItemTemplate', path: n.path, itemType: m.itemType, prop: prop ? prop.value : undefined }));
     box.appendChild(btn);
@@ -8497,8 +9441,33 @@
   }
 
   // ------------------------------------------------------------------ doc updates
+  /**
+   * A Styles (or Resources) block added at the top of the file moves every control one place down: the old path of
+   * a control to its new one, or null when the file did not shift that way.
+   */
+  function shiftedPaths(oldTree, newTree) {
+    if (!oldTree || !newTree || !oldTree.children || !newTree.children) return null;
+    const a = oldTree.children.map((c) => c.path), b = newTree.children.map((c) => c.path);
+    if (!a.length || a.length !== b.length) return null;
+    const first = (p) => parseInt(String(p).split('.')[0], 10);
+    const by = first(b[0]) - first(a[0]);
+    if (by <= 0 || !a.every((p, i) => first(b[i]) - first(p) === by && oldTree.children[i].local === newTree.children[i].local)) return null;
+    return (p) => {
+      if (p === '' || p === null || p === undefined) return p;
+      const parts = String(p).split('.');
+      parts[0] = String(parseInt(parts[0], 10) + by);
+      return parts.join('.');
+    };
+  }
+
   function onDoc(msg) {
+    const shift = shiftedPaths(S.tree, msg.tree);
+    if (shift) {
+      S.selection = S.selection.map(shift);
+      if (S.classDialog && S.classDialog.path) S.classDialog.path = shift(S.classDialog.path);
+    }
     S.tree = msg.tree;
+    if (msg.file) { S.file = msg.file; setTopTitle(); }
     S.comp = msg.component || null;
     if (!S.comp) S.compRec = null;
     else {
@@ -8931,7 +9900,7 @@
       t.appendChild(el('span', 'rb-dot'));
       t.appendChild(document.createTextNode('Recording ' + label));
       bar.appendChild(t);
-      bar.appendChild(el('div', 'rb-text', who + ': what you change here applies only while ' + label.toLowerCase() + '.' + (own.size ? ' Purple rows are recorded.' : '')));
+      bar.appendChild(el('div', 'rb-text', who + ': what you change here applies only while ' + label.toLowerCase() + '.' + (own.size ? ' Marked rows are recorded.' : '')));
       if (own.size && nodes.length === 1) {
         const row = el('div', 'rb-chips');
         for (const k of own) {
@@ -8991,40 +9960,29 @@
   function buildShell() {
     document.body.innerHTML = `
       <div id="app">
-        <div id="toolbar">
-          <button id="btn-code" title="View the AXAML source beside the designer">&lt;/&gt; View Code</button>
-          <span class="sep"></span>
-          <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
-          <button id="btn-redo" title="Redo (Ctrl+Y)">Redo</button>
-          <button id="btn-del" title="Delete selected (Del)">Delete</button>
-          <span class="sep"></span>
-          <div id="view-menu">
-            <button id="btn-view" aria-haspopup="true" title="Canvas options">View &#9662;</button>
-            <div id="view-pop" hidden>
-              <button id="btn-theme" title="Toggle canvas light / dark theme">Theme</button>
-              <label class="chk-inline"><input type="checkbox" id="chk-snap" checked> Snap to grid</label>
-              <label class="chk-inline" title="Shade the margin and padding of the selected control"><input type="checkbox" id="chk-spacing" checked> Margin and padding</label>
-              <label class="chk-inline" title="Show the dashed row and column lines inside Grids"><input type="checkbox" id="chk-gridlines" checked> Grid lines</label>
-              <label class="chk-inline tpl-only" title="Width of the item preview">Item width <input id="tpl-width" type="number" min="60" max="2000" value="360" style="width:64px"></label>
-              <label class="chk-inline tpl-only" title="Bind new controls to the next unused field of the item"><input type="checkbox" id="chk-autobind" checked> Auto-bind</label>
-            </div>
-          </div>
+        <header id="topbar">
+          <h1 id="top-title"></h1>
+          <div id="pagebar" class="hidden"><div id="pagetabs"></div><button id="page-add" title="Add a page" aria-label="Add a page">+</button></div>
+          <span class="top-grow"></span>
           <span id="errbanner"></span>
-        </div>
-        <div id="pagebar" class="hidden"><div id="pagetabs"></div><button id="page-add" title="Add a page">+</button></div>
+          <button id="btn-theme" class="top-btn" title="Show the canvas in its light or dark theme">Theme: Light</button>
+        </header>
         <div id="compbar" role="toolbar" aria-label="Component" hidden></div>
         <div id="comp-rec" role="status" hidden></div>
         <div id="main">
-          <nav id="rail" aria-label="Sidebar"><button class="rail-btn" data-side="toolbox" aria-pressed="true" title="Toolbox" aria-label="Toolbox"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></button><button class="rail-btn" data-side="code" aria-pressed="false" title="Code-behind" aria-label="Code-behind"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg></button><button class="rail-btn" data-side="resources" aria-pressed="false" title="Resources" aria-label="Resources"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg></button><button class="rail-btn" data-side="tree" aria-pressed="false" title="Controls tree" aria-label="Controls tree"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="5" rx="1"/><rect x="12" y="10" width="9" height="5" rx="1"/><rect x="12" y="17" width="9" height="5" rx="1"/><path d="M6.5 8v11.5H12M6.5 12.5H12"/></svg></button></nav>
+          <nav id="rail" aria-label="Sidebar"><button class="rail-btn" data-side="toolbox" aria-pressed="true" title="Toolbox" aria-label="Toolbox"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></button><button class="rail-btn" data-side="code" aria-pressed="false" title="Code-behind" aria-label="Code-behind"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg></button><button class="rail-btn" data-side="resources" aria-pressed="false" title="Resources" aria-label="Resources"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg></button><button class="rail-btn" data-side="data" aria-pressed="false" title="Data of the item and the page" aria-label="Data" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6M4 11.5v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></button><button class="rail-btn" data-side="tree" aria-pressed="false" title="Controls tree" aria-label="Controls tree"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="5" rx="1"/><rect x="12" y="10" width="9" height="5" rx="1"/><rect x="12" y="17" width="9" height="5" rx="1"/><path d="M6.5 8v11.5H12M6.5 12.5H12"/></svg></button></nav>
           <div id="toolbox" class="panel">
-            <div class="panel-head"><button class="collapse" id="tb-collapse" title="Collapse">&#10094;</button><span>Toolbox</span><button id="tb-sort" title="Sort: categorized / A-Z">A-Z</button></div>
+            <div class="panel-head"><button class="collapse" id="tb-collapse" title="Collapse">&#10094;</button><span>Toolbox</span></div>
+            <label class="tb-findwrap"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="tb-search" type="search" placeholder="Find a control" aria-label="Find a control"><kbd title="Press / to find a control">/</kbd></label>
+            <div id="toolbox-list"></div>
+          </div>
+          <div id="side-data" class="panel" hidden>
+            <div class="panel-head"><span>Data</span></div>
             <div id="fields-box" style="display:none">
               <div class="tb-head fields-head"><span id="fields-title">Fields</span><button id="fields-all" class="pg-btn" title="Add every field of the item with the right control and binding">Add all</button></div>
               <div class="fields-hint">Drag a field onto the item, or double-click it. The right control and binding are chosen for you.</div>
               <div id="fields-list"></div>
             </div>
-            <input id="tb-search" type="search" placeholder="Search toolbox">
-            <div id="toolbox-list"></div>
           </div>
           <div id="side-code" class="panel" hidden>
             <div class="panel-head"><span>Code-behind</span></div>
@@ -9053,6 +10011,17 @@
               <label class="sb-custom" title="Preview at this width. The file is not changed.">Width <input id="size-w" type="number" min="100" max="4000" step="1" aria-label="Preview width in pixels"> px</label>
               <span id="size-readout" aria-live="polite"></span>
               <button id="size-edit" class="sb-btn sb-edit" aria-pressed="false" hidden></button>
+              <span class="sb-grow"></span>
+              <div id="view-menu">
+                <button id="btn-view" class="sb-btn sb-icon" aria-haspopup="true" aria-label="Canvas options" title="Canvas options"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+                <div id="view-pop" hidden>
+                  <label class="chk-inline"><input type="checkbox" id="chk-snap" checked> Snap to grid</label>
+                  <label class="chk-inline" title="Shade the margin and padding of the selected control"><input type="checkbox" id="chk-spacing" checked> Margin and padding</label>
+                  <label class="chk-inline" title="Show the dashed row and column lines inside Grids"><input type="checkbox" id="chk-gridlines" checked> Grid lines</label>
+                  <label class="chk-inline tpl-only" title="Width of the item preview">Item width <input id="tpl-width" type="number" min="60" max="2000" value="360" style="width:64px"></label>
+                  <label class="chk-inline tpl-only" title="Bind new controls to the next unused field of the item"><input type="checkbox" id="chk-autobind" checked> Auto-bind</label>
+                </div>
+              </div>
             </div>
             <div id="canvas-wrap"><div id="zoomer"><div id="surface-inner"></div></div></div>
             <div id="comp-api" hidden></div>
@@ -9096,7 +10065,6 @@
       setPreview({ kind: 'custom', w: Math.max(PREVIEW_MIN, Math.min(PREVIEW_MAX, v)) });
     });
     $('#size-w').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.dispatchEvent(new Event('change')); });
-    $('#btn-code').addEventListener('click', () => vscode.postMessage({ type: 'openCode' }));
     document.querySelectorAll('#rail .rail-btn').forEach((b) => b.addEventListener('click', () => setSide(b.dataset.side)));
     $('#btn-view').addEventListener('click', (e) => { e.stopPropagation(); $('#view-pop').hidden = !$('#view-pop').hidden; });
     $('#view-pop').addEventListener('click', (e) => e.stopPropagation());
@@ -9106,7 +10074,6 @@
     $('#fields-all').addEventListener('click', addAllFields);
     $('#page-add').addEventListener('click', (e) => { e.stopPropagation(); showPageMenu(); });
     document.querySelectorAll('.rail-btn').forEach((b) => { if (!b.querySelector('.rail-label')) { const s = document.createElement('span'); s.className = 'rail-label'; s.textContent = b.getAttribute('aria-label') || ''; b.appendChild(s); } });
-    [['#btn-undo', 'Ctrl+Z'], ['#btn-redo', 'Ctrl+Y'], ['#btn-del', 'Del']].forEach(([s, k]) => { const b = $(s); if (b) b.dataset.kbd = k; });
     $('#props-add').addEventListener('click', (e) => { e.stopPropagation(); showAddMenu(); });
     $('#tpl-width').addEventListener('change', (e) => { S.tplWidth = Math.max(60, Math.min(2000, parseInt(e.target.value, 10) || 360)); renderSurface(); });
     $('#chk-spacing').checked = S.showSpacing;
@@ -9114,11 +10081,19 @@
     $('#chk-gridlines').checked = S.gridLines;
     $('#chk-gridlines').addEventListener('change', (e) => { S.gridLines = e.target.checked; persist(); applyGridLines(); });
     applyGridLines();
-    $('#btn-undo').addEventListener('click', () => vscode.postMessage({ type: 'undo' }));
-    $('#btn-redo').addEventListener('click', () => vscode.postMessage({ type: 'redo' }));
-    $('#btn-del').addEventListener('click', () => { const s = selectedNodes().filter((n) => n !== S.tree); if (s.length) sendOps([{ type: 'remove', paths: s.map((n) => n.path) }], { selectParent: true }); });
     $('#tb-search').addEventListener('input', (e) => { S.toolboxFilter = e.target.value; buildToolbox(); });
-    $('#tb-sort').addEventListener('click', () => { S.sortAlpha = !S.sortAlpha; persist(); buildToolbox(); });
+    // / finds a control, as in the mockup, unless the key is typed into a field
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      const s = $('#tb-search');
+      if (!s || !s.offsetParent && !document.body.contains(s)) return;
+      e.preventDefault();
+      setSide('toolbox');
+      s.focus();
+      s.select();
+    });
     $('#pg-sort').addEventListener('click', () => { S.propsAlpha = !S.propsAlpha; persist(); S.propsSig = ''; refreshProps(); });
     $('#outline').addEventListener('change', (e) => setSelection([e.target.value]));
     // right-click on the picker, or below the rows of the tree, acts on the selected control (else the root)
@@ -9204,7 +10179,6 @@
     window.addEventListener('blur', hideContextMenu);
     applyTheme();
     applyCollapse();
-    $('#tb-sort').classList.toggle('on', S.sortAlpha);
   }
 
   function applyGridLines() {
@@ -9212,6 +10186,8 @@
   }
   function applyTheme() {
     document.body.classList.toggle('canvas-dark', S.theme === 'dark');
+    const tb = $('#btn-theme');
+    if (tb) tb.textContent = 'Theme: ' + (S.theme === 'dark' ? 'Dark' : 'Light');
   }
   function toggleCollapse(which) {
     S.collapsed[which] = !S.collapsed[which];
@@ -9246,6 +10222,7 @@
     document.querySelectorAll('#rail .rail-btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.side === name)));
     $('#toolbox').hidden = name !== 'toolbox';
     $('#side-code').hidden = name !== 'code';
+    $('#side-data').hidden = name !== 'data';
     $('#side-res').hidden = name !== 'resources';
     $('#side-tree').hidden = name !== 'tree';
     if (name === 'tree') refreshTree();
@@ -9265,6 +10242,17 @@
     return g;
   }
   // one row: a card with a name over a detail line, plus optional trailing controls
+  /** A side row that does something when clicked: the hand cursor, and Tab, Enter and Space as for a button. */
+  function clickableRow(row) {
+    row.classList.add('clickable');
+    row.tabIndex = 0;
+    row.setAttribute('role', 'button');
+    row.addEventListener('keydown', (e) => {
+      if (e.target !== row || (e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault();
+      row.click();
+    });
+  }
   function sideRow(main, detail, lead) {
     const row = el('div', 'side-row');
     if (lead) row.appendChild(lead);
@@ -9288,7 +10276,7 @@
     const go = el('button', 'side-action', 'Rename');
     const submit = () => {
       const to = input.value.trim();
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(to) || to === m.name) { form.hidden = true; return; }
+      if (csNameProblem(to) || to === m.name) { form.hidden = true; return; }
       vscode.postMessage({ type: 'renameMember', from: m.name, to });
       form.hidden = true;
     };
@@ -9327,6 +10315,7 @@
       showContextMenu(r.left, r.bottom + 2, [
         { label: 'New property', disabled: !canProp, hint: canProp ? '' : 'needs a data class you can edit here', run: () => openNewProperty() },
         { label: 'New command', disabled: !canProp, hint: canProp ? '' : 'needs a data class you can edit here', run: () => openNewCommand() },
+        { label: 'Create class', hint: 'a data class such as NavItem, in a folder', run: () => openModelClassDialog() },
         { label: 'New control class', hint: 'a .cs file with events', run: () => openControlClass() },
         { label: 'New styled property', disabled: !canProp, hint: canProp ? '' : 'needs a data class you can edit here', run: () => openAvaloniaProperty('styled') },
         { label: 'Expose a control property', disabled: !canProp, hint: canProp ? 'a value of a control inside, as a property of this view' : 'needs a data class you can edit here', run: () => openExposeProperty() },
@@ -9355,6 +10344,17 @@
     if (!members.length) gm.appendChild(el('div', 'side-empty', 'No public members found on the data class.'));
     const own = !!(S.bindables && S.bindables.ownClass);
     for (const m of members) gm.appendChild(memberRow(m, own));
+    // every class of the project, in its folder: click one to open its file
+    const classes = S.projectClasses || [];
+    const gc = sideGroup(host, 'Classes in this project');
+    if (!classes.length) gc.appendChild(el('div', 'side-empty', 'No classes found yet. Use Create, Create class.'));
+    for (const c of classes) {
+      const row = sideRow(c.name, (c.folder ? c.folder + '/' : '') + ' \u00b7 ' + (c.ns || 'no namespace') + ' \u00b7 ' + c.props + (c.props === 1 ? ' property' : ' properties'), el('span', 'kind-tag bind', 'class'));
+      row.title = 'Open ' + c.file;
+      row.addEventListener('click', () => vscode.postMessage({ type: 'openClassFile', file: c.file }));
+      clickableRow(row);
+      gc.appendChild(row);
+    }
     const unused = (S.bindables && S.bindables.unused) || [];
     if (unused.length) {
       const gu = sideGroup(host, 'Unused members');
@@ -9415,6 +10415,7 @@
           row.dataset.styleClass = base;
           row.title = 'Edit ' + base + ': its properties and its hover, pressed and other states';
           row.addEventListener('click', () => openClassDialog({ type: fam.type, cls: fam.cls }));
+          clickableRow(row);
           // the class may span files: every file with one of its rules is cleaned
           const srcs = [...new Set(list.filter((x) => { const f = x.kind === 'style' && styleFamily(x.key); return f && f.type === fam.type && f.cls === fam.cls; }).map((x) => x.source))];
           resourceMenu(row, base, fam.cls ? 'class' : 'style', [
@@ -9438,7 +10439,9 @@
           const row = sideRow(r.key, String(r.value || ''), el('span', 'kind-tag style', 'style'));
           const edit = styleEditor(r);
           edit.hidden = true;
-          row.addEventListener('click', () => { edit.hidden = !edit.hidden; });
+          row.addEventListener('click', () => { edit.hidden = !edit.hidden; row.setAttribute('aria-expanded', String(!edit.hidden)); });
+          clickableRow(row);
+          row.setAttribute('aria-expanded', 'false');
           resourceMenu(row, r.key, 'style', [
             { label: 'Delete style', danger: true, run: () => vscode.postMessage({ type: 'deleteResource', what: 'style', key: r.key, source: r.source }) },
           ]);
@@ -9713,6 +10716,10 @@
     const value = el('input', 'pg-input rd-value'); value.type = 'text';
     const name = el('input', 'pg-input rd-name'); name.type = 'text';
     const control = el('input', 'pg-input rd-control'); control.type = 'text';
+    const controlDl = el('datalist'); controlDl.id = 'rd-control-types';
+    Object.keys((S.catalog && S.catalog.types) || {}).sort().forEach((t) => { const o = el('option'); o.value = t; controlDl.appendChild(o); });
+    control.setAttribute('list', controlDl.id);
+    dlg.appendChild(controlDl);
     const prop = el('select', 'pg-input rd-prop');
     for (const p of STYLE_PROPS) { const o = el('option', '', p); o.value = p; prop.appendChild(o); }
     const fControl = field('Control', control);
@@ -9768,7 +10775,8 @@
       const n = effectiveName();
       if (!st.value.trim()) return 'Give it a value.';
       if (st.kind === 'styleType') return /^[A-Za-z_][\w.:]*$/.test(st.control.trim()) ? '' : 'Give a control name, such as TextBlock.';
-      if (!/^[A-Za-z_][\w-]*$/.test(n)) return 'Use a name of letters and digits, such as AccentBrush.';
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) return 'Use letters, digits and underscores, not starting with a digit, such as AccentBrush.';
+      if (['brush', 'color', 'corner', 'thickness', 'number'].includes(st.kind)) { const vp = valueProblemKind(st.kind, st.value, null, ''); if (vp) return vp; }
       if (st.kind === 'styleClass') return /^[A-Za-z_][\w.:]*$/.test(st.control.trim()) ? '' : 'Give a control name, such as Button.';
       const taken = (S.resources || []).find((r) => r.key === n && r.kind !== 'style' && r.source !== 'Fluent theme');
       if (taken && (!st.theme || !taken.themes || taken.themes[st.theme])) return n + (st.theme ? ' already has a ' + st.theme + ' value.' : ' is already a resource. Pick another name.');
@@ -10534,7 +11542,7 @@
       });
       const n = st.rows.reduce((a, r) => a + valuesOf(r).length, 0);
       summary.textContent = st.rows.length ? st.rows.length + (st.rows.length === 1 ? ' ' + word : ' ' + Title.toLowerCase()) + ' on the list' : 'The list is empty';
-      create.textContent = st.rows.length ? 'Create ' + st.rows.length : 'Create';
+      create.textContent = 'Create';
       create.disabled = n === 0;
     };
     const add = () => {
@@ -10622,6 +11630,7 @@
     name.type = 'text';
     name.placeholder = 'Class name, for example HoverCard';
     const check = el('div', 'ctl-check');
+    const fp = folderPicker('(project folder)', '');
     const base = el('select', 'pg-input');
     for (const [v] of CTL_BASES) { const o = el('option', '', v); o.value = v; base.appendChild(o); }
     const baseHint = el('div', 'ctl-hint');
@@ -10646,7 +11655,7 @@
     go.disabled = true;
     const msg = el('div', 'bd-note');
     const chosen = () => boxes.filter((b) => b.checked).map((b) => b.dataset.id);
-    const validName = () => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name.value.trim()) && !/^(Control|Border|Button|ContentControl|Window|Page)$/.test(name.value.trim());
+    const validName = () => !csNameProblem(name.value) && !/^(Control|Border|Button|ContentControl|Window|Page)$/.test(name.value.trim());
     function preview() {
       const n = name.value.trim();
       const ok = validName();
@@ -10656,12 +11665,13 @@
       const count = chosen().length;
       baseHint.textContent = CTL_BASES.find((b) => b[0] === base.value)[1];
       summary.textContent = 'public class ' + (ok ? n : 'Name') + ' : ' + base.value + ' with ' + (count ? count + ' event' + (count === 1 ? '' : 's') : 'no events');
-      go.disabled = !ok;
+      go.disabled = !ok || !!fp.problem();
     }
+    fp.onChange(preview);
     name.addEventListener('input', preview);
     base.addEventListener('change', preview);
     go.addEventListener('click', () => {
-      vscode.postMessage({ type: 'addControlClass', name: name.value.trim(), base: base.value, events: chosen() });
+      vscode.postMessage({ type: 'addControlClass', name: name.value.trim(), base: base.value, events: chosen(), folder: fp.value() });
       name.value = '';
       boxes.forEach((b) => { b.checked = false; b.closest('.ctl-event').classList.remove('on'); });
       form.hidden = true;
@@ -10672,7 +11682,7 @@
     const actions = el('div', 'ctl-actions');
     actions.appendChild(cancel);
     actions.appendChild(go);
-    for (const n of [head, name, check, base, baseHint, events, summary, actions, msg]) form.appendChild(n);
+    for (const n of [head, name, check, fp.wrap, base, baseHint, events, summary, actions, msg]) form.appendChild(n);
     form.dataset.ready = '1';
     $('#code-list').before(form);
     preview();
@@ -10699,6 +11709,7 @@
       root.style.removeProperty('--ui-accent');
       root.style.removeProperty('--ui-accent-hover');
       root.style.removeProperty('--ui-accent-ink');
+      for (const k of ['--user-accent', '--user-accent-hover', '--user-accent-ink']) root.style.removeProperty(k);
       return;
     }
     const n = parseInt(color.slice(1), 16);
@@ -10709,6 +11720,10 @@
     root.style.setProperty('--ui-accent', color);
     root.style.setProperty('--ui-accent-hover', '#' + mix(r) + mix(g) + mix(b));
     root.style.setProperty('--ui-accent-ink', lum > 0.6 ? '#0b1a2e' : '#ffffff');
+    // the warm theme defines its tokens on body, so the choice reaches it through these
+    root.style.setProperty('--user-accent', color);
+    root.style.setProperty('--user-accent-hover', root.style.getPropertyValue('--ui-accent-hover'));
+    root.style.setProperty('--user-accent-ink', lum > 0.6 ? '#0b1a2e' : '#ffffff');
   }
   function init(catalog, gridSize) {
     S.catalog = catalog;
@@ -10766,16 +11781,29 @@
         if (S.comp) buildCompBar();
         break;
       }
-      case 'pages': S.pages = { current: msg.current, items: msg.items }; buildPageBar(); break;
+      case 'pages': S.pages = { current: msg.current, items: msg.items, project: msg.project || '' }; buildPageBar(); break;
       case 'bindables': S.bindables = msg.info; S.propsSig = null; buildFields(); refreshProps(); refreshSide(); break;
       case 'toast': toast(msg.message); break;
+      case 'projectClasses':
+        S.projectClasses = Array.isArray(msg.items) ? msg.items : [];
+        refreshSide();
+        break;
+      case 'projectFolders':
+        S.projectFolders = Array.isArray(msg.items) ? msg.items : [''];
+        S.rootNs = msg.root || '';
+        break;
       case 'projectFonts':
         loadProjectFonts(msg.items);
         if (S.tree && surfaceInner && document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (S.tree && surfaceInner) renderSurface(); });
         break;
+      case 'systemFonts':
+        S.systemFonts = Array.isArray(msg.items) ? msg.items : [];
+        break;
       case 'fontImported': {
         const d = document.querySelector('.fonts-dialog');
         if (d) d.dispatchEvent(new CustomEvent('font-imported', { detail: msg.items || [] }));
+        // a font loaded from a font menu is picked straight away
+        if (S.fontPickCb) { const cb = S.fontPickCb; S.fontPickCb = null; if ((msg.items || []).length) cb(msg.items[0].value); }
         break;
       }
       case 'accent': applyAccent(msg.color); break;
@@ -10796,5 +11824,5 @@
   vscode.postMessage({ type: 'ready' });
 
   // test hooks
-  window.__designer = { S, transformCss, originCss, effectCss, openFontsDialog, openFontMenu, fontCss, fontResourceName, openSelectMenu, closeSelectMenu, openColorMenu, closeColorMenu, parseBulkList, openBulkDialog, gradientCss, gradientXml, openGradientDialog, renderNode, parseThickness, colorToCss, defsToCss, onDoc, init, findByPath, propsForNode, setSelection, snap, setProps, fitViewboxes };
+  window.__designer = { openModelClassDialog, S, transformCss, originCss, effectCss, openFontsDialog, openFontMenu, fontCss, fontResourceName, openSelectMenu, closeSelectMenu, openColorMenu, closeColorMenu, parseBulkList, openBulkDialog, gradientCss, gradientXml, openGradientDialog, renderNode, parseThickness, colorToCss, defsToCss, onDoc, init, findByPath, propsForNode, setSelection, snap, setProps, fitViewboxes, csNameProblem, valueProblemKind };
 })();
