@@ -1,0 +1,125 @@
+{
+  "Window": {
+    "prefix": "window",
+    "description": "Avalonia Window skeleton",
+    "body": [
+      "<Window xmlns=\"https://github.com/avaloniaui\"",
+      "        xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"",
+      "        xmlns:d=\"http://schemas.microsoft.com/expression/blend/2008\"",
+      "        xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"",
+      "        mc:Ignorable=\"d\" d:DesignWidth=\"800\" d:DesignHeight=\"450\"",
+      "        x:Class=\"${1:MyApp}.${2:MainWindow}\"",
+      "        Title=\"${3:Window}\">",
+      "    $0",
+      "</Window>"
+    ]
+  },
+  "UserControl": {
+    "prefix": "usercontrol",
+    "description": "Avalonia UserControl skeleton",
+    "body": [
+      "<UserControl xmlns=\"https://github.com/avaloniaui\"",
+      "             xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"",
+      "             xmlns:d=\"http://schemas.microsoft.com/expression/blend/2008\"",
+      "             xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"",
+      "             mc:Ignorable=\"d\" d:DesignWidth=\"400\" d:DesignHeight=\"300\"",
+      "             x:Class=\"${1:MyApp}.${2:MyView}\">",
+      "    $0",
+      "</UserControl>"
+    ]
+  },
+  "Grid 2x2": {
+    "prefix": "grid2x2",
+    "body": ["<Grid RowDefinitions=\"*,*\" ColumnDefinitions=\"*,*\">", "    $0", "</Grid>"]
+  },
+  "Grid rows": {
+    "prefix": "gridrows",
+    "body": ["<Grid RowDefinitions=\"${1:Auto,*}\">", "    $0", "</Grid>"]
+  },
+  "Grid columns": {
+    "prefix": "gridcols",
+    "body": ["<Grid ColumnDefinitions=\"${1:Auto,*}\">", "    $0", "</Grid>"]
+  },
+  "StackPanel": {
+    "prefix": "stack",
+    "body": ["<StackPanel Orientation=\"${1|Vertical,Horizontal|}\" Spacing=\"${2:8}\">", "    $0", "</StackPanel>"]
+  },
+  "DockPanel shell": {
+    "prefix": "dock",
+    "description": "Menu on top, status bar at the bottom, content fills",
+    "body": [
+      "<DockPanel LastChildFill=\"True\">",
+      "    <Menu DockPanel.Dock=\"Top\">",
+      "        <MenuItem Header=\"_File\">",
+      "            <MenuItem Header=\"E_xit\" />",
+      "        </MenuItem>",
+      "    </Menu>",
+      "    <Border DockPanel.Dock=\"Bottom\" Padding=\"6,2\">",
+      "        <TextBlock Text=\"Ready\" />",
+      "    </Border>",
+      "    $0",
+      "</DockPanel>"
+    ]
+  },
+  "Button": {
+    "prefix": "button",
+    "body": ["<Button Content=\"${1:Button}\" Click=\"${2:Button_Click}\" />"]
+  },
+  "Label and TextBox": {
+    "prefix": "labeltext",
+    "body": ["<StackPanel Spacing=\"4\">", "    <TextBlock Text=\"${1:Label}\" />", "    <TextBox Text=\"$2\" PlaceholderText=\"${3:Enter text}\" />", "</StackPanel>"]
+  },
+  "ComboBox": {
+    "prefix": "combo",
+    "body": ["<ComboBox SelectedIndex=\"0\">", "    <ComboBoxItem Content=\"${1:Item 1}\" />", "    <ComboBoxItem Content=\"${2:Item 2}\" />", "</ComboBox>"]
+  },
+  "ListBox": {
+    "prefix": "listbox",
+    "body": ["<ListBox>", "    <ListBoxItem Content=\"${1:Item 1}\" />", "    <ListBoxItem Content=\"${2:Item 2}\" />", "</ListBox>"]
+  },
+  "TabControl": {
+    "prefix": "tabs",
+    "body": [
+      "<TabControl>",
+      "    <TabItem Header=\"${1:Tab 1}\">",
+      "        $0",
+      "    </TabItem>",
+      "    <TabItem Header=\"${2:Tab 2}\">",
+      "    </TabItem>",
+      "</TabControl>"
+    ]
+  },
+  "Menu": {
+    "prefix": "menu",
+    "body": ["<Menu>", "    <MenuItem Header=\"_${1:File}\">", "        <MenuItem Header=\"_${2:Open}\" InputGesture=\"Ctrl+O\" />", "    </MenuItem>", "</Menu>"]
+  },
+  "Expander": {
+    "prefix": "expander",
+    "body": ["<Expander Header=\"${1:Header}\" IsExpanded=\"True\">", "    $0", "</Expander>"]
+  },
+  "ScrollViewer": {
+    "prefix": "scroll",
+    "body": ["<ScrollViewer HorizontalScrollBarVisibility=\"Auto\" VerticalScrollBarVisibility=\"Auto\">", "    $0", "</ScrollViewer>"]
+  },
+  "Image": {
+    "prefix": "image",
+    "body": ["<Image Source=\"avares://${1:Assembly}/Assets/${2:image.png}\" Width=\"${3:100}\" Height=\"${4:100}\" Stretch=\"Uniform\" />"]
+  },
+  "OK / Cancel row": {
+    "prefix": "buttonrow",
+    "body": [
+      "<StackPanel Orientation=\"Horizontal\" HorizontalAlignment=\"Right\" Spacing=\"8\">",
+      "    <Button Content=\"OK\" IsDefault=\"True\" />",
+      "    <Button Content=\"Cancel\" IsCancel=\"True\" />",
+      "</StackPanel>"
+    ]
+  },
+  "Style": {
+    "prefix": "style",
+    "body": ["<Style Selector=\"${1:Button}\">", "    <Setter Property=\"${2:Background}\" Value=\"${3:SteelBlue}\" />", "</Style>"]
+  },
+  "Binding": {
+    "prefix": "bind",
+    "body": ["{Binding ${1:Path}}"]
+  }
+}

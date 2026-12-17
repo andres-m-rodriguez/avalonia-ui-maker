@@ -1,0 +1,5 @@
+{
+  "name": "AXAML",
+  "scopeName": "source.axaml",
+  "patterns": [{ "include": "text.xml" }]
+}

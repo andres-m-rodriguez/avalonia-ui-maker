@@ -1,0 +1,374 @@
+{
+  "name": "avalonia-ui-maker",
+  "displayName": "Avalonia UI Maker",
+  "description": "Visual drag-and-drop designer for Avalonia AXAML in VS Code: toolbox, property grid, events, IntelliSense, and build/run/debug/release buttons.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "avalonia",
+    "axaml",
+    "xaml",
+    "designer",
+    "dotnet",
+    "gui builder"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Visual editing works, but Avalonia UI Maker will not run .NET commands until the workspace is trusted."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Requires local project files and the .NET SDK."
+    }
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "avaloniamaker",
+          "title": "Avalonia UI Maker",
+          "icon": "media/sidebar-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "avaloniamaker": [
+        {
+          "id": "avaloniamaker.sidebar",
+          "name": "Designer",
+          "contextualTitle": "Avalonia UI Maker"
+        }
+      ]
+    },
+    "languages": [
+      {
+        "id": "axaml",
+        "aliases": [
+          "AXAML",
+          "axaml"
+        ],
+        "extensions": [
+          ".axaml"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "axaml",
+        "scopeName": "source.axaml",
+        "path": "./syntaxes/axaml.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "axaml",
+        "path": "./snippets/axaml.json"
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "avaloniamaker.designer",
+        "displayName": "Avalonia UI Maker Designer",
+        "selector": [
+          {
+            "filenamePattern": "*.axaml"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
+    "commands": [
+      {
+        "command": "avaloniamaker.newProject",
+        "title": "New Avalonia Project",
+        "category": "Avalonia UI Maker",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "avaloniamaker.openProject",
+        "title": "Open Project (Any Folder)...",
+        "category": "Avalonia UI Maker",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "avaloniamaker.openDesigner",
+        "title": "Open in Designer",
+        "category": "Avalonia UI Maker",
+        "icon": "$(layout)"
+      },
+      {
+        "command": "avaloniamaker.openCodeBeside",
+        "title": "View AXAML Source (Beside)",
+        "category": "Avalonia UI Maker",
+        "icon": "$(code)"
+      },
+      {
+        "command": "avaloniamaker.build",
+        "title": "Build",
+        "category": "Avalonia UI Maker",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "avaloniamaker.run",
+        "title": "Run",
+        "category": "Avalonia UI Maker",
+        "icon": "$(play)"
+      },
+      {
+        "command": "avaloniamaker.stop",
+        "title": "Stop",
+        "category": "Avalonia UI Maker",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "avaloniamaker.debug",
+        "title": "Debug",
+        "category": "Avalonia UI Maker",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "avaloniamaker.release",
+        "title": "Release (Publish)",
+        "category": "Avalonia UI Maker",
+        "icon": "$(package)"
+      },
+      {
+        "command": "avaloniamaker.addWindow",
+        "title": "Add Window",
+        "category": "Avalonia UI Maker",
+        "icon": "$(add)"
+      },
+      {
+        "command": "avaloniamaker.addUserControl",
+        "title": "Add UserControl",
+        "category": "Avalonia UI Maker",
+        "icon": "$(add)"
+      },
+      {
+        "command": "avaloniamaker.createComponent",
+        "title": "Create Component (Work in Progress)",
+        "category": "Avalonia UI Maker",
+        "icon": "$(symbol-misc)"
+      },
+      {
+        "command": "avaloniamaker.duplicateView",
+        "title": "Duplicate View",
+        "category": "Avalonia UI Maker",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "avaloniamaker.refresh",
+        "title": "Refresh Sidebar",
+        "category": "Avalonia UI Maker",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "avaloniamaker.setWorkingProject",
+        "title": "Set Working Project",
+        "category": "Avalonia UI Maker"
+      },
+      {
+        "command": "avaloniamaker.installTemplates",
+        "title": "Install Avalonia Project Templates",
+        "category": "Avalonia UI Maker"
+      },
+      {
+        "command": "avaloniamaker.openRecentInNewWindow",
+        "title": "Open Recent Project in New Window",
+        "category": "Avalonia UI Maker",
+        "icon": "$(multiple-windows)"
+      },
+      {
+        "command": "avaloniamaker.revealRecent",
+        "title": "Reveal Project in File Explorer",
+        "category": "Avalonia UI Maker",
+        "icon": "$(folder)"
+      },
+      {
+        "command": "avaloniamaker.removeRecent",
+        "title": "Remove from Recent Projects",
+        "category": "Avalonia UI Maker",
+        "icon": "$(close)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "avaloniamaker.openDesigner",
+          "when": "resourceExtname == .axaml && activeCustomEditorId != avaloniamaker.designer",
+          "group": "navigation@1"
+        },
+        {
+          "command": "avaloniamaker.openCodeBeside",
+          "when": "activeCustomEditorId == avaloniamaker.designer",
+          "group": "navigation@1"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "avaloniamaker.openDesigner",
+          "when": "resourceExtname == .axaml",
+          "group": "navigation@5"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "avaloniamaker.newProject",
+          "when": "view == avaloniamaker.sidebar",
+          "group": "navigation@1"
+        },
+        {
+          "command": "avaloniamaker.refresh",
+          "when": "view == avaloniamaker.sidebar",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "avaloniamaker.addWindow",
+          "when": "view == avaloniamaker.sidebar && viewItem == windowsGroup",
+          "group": "inline"
+        },
+        {
+          "command": "avaloniamaker.addUserControl",
+          "when": "view == avaloniamaker.sidebar && viewItem == controlsGroup",
+          "group": "inline"
+        },
+        {
+          "command": "avaloniamaker.duplicateView",
+          "when": "view == avaloniamaker.sidebar && viewItem == view",
+          "group": "inline"
+        },
+        {
+          "command": "avaloniamaker.openRecentInNewWindow",
+          "when": "view == avaloniamaker.sidebar && viewItem == recent",
+          "group": "inline@1"
+        },
+        {
+          "command": "avaloniamaker.revealRecent",
+          "when": "view == avaloniamaker.sidebar && viewItem == recent",
+          "group": "inline@2"
+        },
+        {
+          "command": "avaloniamaker.removeRecent",
+          "when": "view == avaloniamaker.sidebar && viewItem == recent",
+          "group": "inline@3"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "avaloniamaker.openRecentInNewWindow",
+          "when": "false"
+        },
+        {
+          "command": "avaloniamaker.revealRecent",
+          "when": "false"
+        },
+        {
+          "command": "avaloniamaker.removeRecent",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Avalonia UI Maker",
+      "properties": {
+        "avaloniamaker.autoSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Save the file to disk after every change made in the designer, so there is no need to save by hand. A file with unsaved typing is left alone."
+        },
+        "avaloniamaker.axamlIntelliSense": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable element, attribute and value completion, hover docs and color swatches in .axaml files."
+        },
+        "avaloniamaker.accent": {
+          "type": "string",
+          "enum": [
+            "system",
+            "default"
+          ],
+          "enumDescriptions": [
+            "Use the Windows accent color from Settings > Personalization > Colors (reopen the designer after changing it).",
+            "Use the designer's default blue."
+          ],
+          "default": "default",
+          "description": "Accent color for the designer's buttons, rail and status bar."
+        },
+        "avaloniamaker.pagesReplaceTab": {
+          "type": "boolean",
+          "default": true,
+          "description": "Switching pages from the designer page bar replaces the current tab when that page has no unsaved changes. Turn off to open every page in its own tab."
+        },
+        "avaloniamaker.gridSize": {
+          "type": "number",
+          "default": 8,
+          "minimum": 1,
+          "maximum": 64,
+          "description": "Snap-to-grid size in pixels used by the designer canvas."
+        },
+        "avaloniamaker.publish.singleFile": {
+          "type": "boolean",
+          "default": false,
+          "description": "Release: publish as a single file."
+        },
+        "avaloniamaker.publish.selfContained": {
+          "type": "boolean",
+          "default": false,
+          "description": "Release: bundle the .NET runtime."
+        },
+        "avaloniamaker.publish.runtime": {
+          "type": "string",
+          "default": "win-x64",
+          "enum": [
+            "",
+            "win-x64",
+            "win-x86",
+            "win-arm64",
+            "linux-x64",
+            "linux-arm64",
+            "osx-x64",
+            "osx-arm64"
+          ],
+          "description": "Release: target runtime identifier (empty for portable)."
+        },
+        "avaloniamaker.renameInCodeBehind": {
+          "type": "boolean",
+          "default": true,
+          "description": "When a control Name is changed in the designer, rename its references in the code-behind file too."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node --test \"tests/*.test.js\"",
+    "package": "npm run compile && vsce package",
+    "test:integration": "npm run compile && node tests/integration/run.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^3.0.0",
+    "jsdom": "^26.0.0",
+    "typescript": "^5.6.0"
+  }
+}
