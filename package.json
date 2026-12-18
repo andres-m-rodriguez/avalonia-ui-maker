@@ -5,6 +5,10 @@
   "version": "0.1.0",
   "publisher": "local",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/andres-m-rodriguez/avalonia-ui-maker.git"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },

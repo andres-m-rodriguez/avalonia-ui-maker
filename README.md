@@ -2,6 +2,14 @@
 
 Visual drag-and-drop designer for Avalonia `.axaml` files in VS Code.
 
+## Install
+
+The extension is not in the Marketplace. Download the `.vsix` file from the [latest release](https://github.com/andres-m-rodriguez/avalonia-ui-maker/releases/latest), then either run `code --install-extension avalonia-ui-maker-0.1.0.vsix` (use the file name you downloaded), or in VS Code open the Extensions view, open its `...` menu and choose **Install from VSIX...**.
+
+To publish a new version, change `version` in `package.json`, commit, then push a tag with the same number, such as `v0.2.0`.
+
+## Features
+
 - Designer: toolbox, canvas with move/resize handles, property grid, events panel, context menus, zoom, light/dark canvas.
 - Right-click an `.axaml` file and choose **Open With... > Avalonia UI Maker Designer**, or use the editor title button.
 - Binding tab: pick a data property for any control property, set Mode and StringFormat. For ListBox, ComboBox and ItemsControl it also binds ItemsSource, SelectedItem and SelectedIndex and can generate an ItemTemplate from the item class. Choosing a property makes it raise PropertyChanged and sets DataContext when needed.
