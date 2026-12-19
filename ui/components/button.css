@@ -1,0 +1,39 @@
+/* Button and IconButton (button.js). */
+.ui-btn, .ui-ibtn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: var(--uc-h); margin: 0; border: 1px solid transparent; border-radius: var(--uc-radius);
+  font: 500 13px/1 var(--uc-font); letter-spacing: 0; white-space: nowrap; cursor: pointer; user-select: none;
+  transition: background-color var(--uc-ease), border-color var(--uc-ease), color var(--uc-ease), box-shadow var(--uc-ease), transform var(--uc-ease);
+}
+.ui-btn { padding: 0 12px; }
+.ui-btn-sm { height: var(--uc-h-sm); padding: 0 9px; font-size: 12px; border-radius: var(--uc-radius-sm); }
+.ui-btn-block { display: flex; width: 100%; }
+.ui-ibtn { width: var(--uc-h); padding: 0; }
+.ui-ibtn-sm { width: var(--uc-h-sm); height: var(--uc-h-sm); border-radius: var(--uc-radius-sm); }
+.ui-btn-label { overflow: hidden; text-overflow: ellipsis; }
+
+.ui-btn:focus-visible, .ui-ibtn:focus-visible, .ui-btn.is-focus, .ui-ibtn.is-focus { outline: none; box-shadow: var(--uc-ring); }
+.ui-btn:active:not(:disabled), .ui-ibtn:active:not(:disabled), .ui-btn.is-pressed, .ui-ibtn.is-pressed { transform: translateY(1px); }
+.ui-btn:disabled, .ui-ibtn:disabled { cursor: default; opacity: .45; }
+.ui-btn.is-loading:disabled { opacity: .8; cursor: progress; }
+
+/* primary: the strongest action of a view */
+.ui-btn-primary { background: var(--w-primary); color: var(--w-primary-ink); }
+.ui-btn-primary:hover:not(:disabled), .ui-btn-primary.is-hover { background: var(--w-primary-hover); }
+.ui-btn-primary:active:not(:disabled), .ui-btn-primary.is-pressed { background: color-mix(in srgb, var(--w-primary) 86%, var(--w-bg)); }
+
+/* secondary: everything else */
+.ui-btn-secondary { background: var(--w-raised); color: var(--w-text); border-color: var(--w-line); }
+.ui-btn-secondary:hover:not(:disabled), .ui-btn-secondary.is-hover { background: var(--w-raised2); border-color: var(--w-line-strong); }
+.ui-btn-secondary:active:not(:disabled), .ui-btn-secondary.is-pressed { background: color-mix(in srgb, var(--w-raised2) 80%, var(--w-text) 6%); }
+
+/* ghost: inside rows and toolbars */
+.ui-btn-ghost { background: transparent; color: var(--w-muted); }
+.ui-btn-ghost:hover:not(:disabled), .ui-btn-ghost.is-hover { background: var(--w-raised); color: var(--w-text); }
+.ui-btn-ghost:active:not(:disabled), .ui-btn-ghost.is-pressed { background: var(--w-raised2); color: var(--w-text); }
+.ui-ibtn[aria-pressed="true"] { background: var(--uc-accent-tint); color: var(--w-text); border-color: color-mix(in srgb, var(--ui-accent) 45%, transparent); }
+
+/* danger: removes something */
+.ui-btn-danger { background: transparent; color: var(--uc-danger); border-color: color-mix(in srgb, var(--uc-danger) 40%, transparent); }
+.ui-btn-danger:hover:not(:disabled), .ui-btn-danger.is-hover { background: var(--uc-danger-tint); border-color: var(--uc-danger); }
+.ui-btn-danger:active:not(:disabled), .ui-btn-danger.is-pressed { background: color-mix(in srgb, var(--uc-danger) 26%, transparent); }

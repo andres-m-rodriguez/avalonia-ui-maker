@@ -303,11 +303,12 @@ function editStyleRuleOnly(text: string, selector: string, property: string, val
 /**
  * Controls whose look is a ContentPresenter: their class can drop the theme's look (see setBareLook).
  */
-export const BARE_TYPES = ['Button', 'ToggleButton', 'RepeatButton', 'HyperlinkButton', 'ListBoxItem', 'ComboBoxItem', 'ContentControl', 'Label', 'TextBox'];
+export const BARE_TYPES = ['Button', 'ToggleButton', 'RepeatButton', 'HyperlinkButton', 'ListBoxItem', 'ComboBoxItem', 'ContentControl', 'Label', 'TextBox', 'ComboBox'];
 
 /** The values a bare look starts from: nothing drawn but the content. A TextBox also drops the theme's minimum size. */
 function bareValues(type: string): [string, string][] {
-  const v: [string, string][] = [['Background', 'Transparent'], ['BorderThickness', '0'], ['Padding', '0'], ['CornerRadius', '0']];
+  // a ComboBox keeps room around its text and arrow, the rest start from nothing
+  const v: [string, string][] = [['Background', 'Transparent'], ['BorderThickness', '0'], ['Padding', type === 'ComboBox' ? '10,6' : '0'], ['CornerRadius', '0']];
   if (type === 'TextBox') v.push(['MinHeight', '0'], ['MinWidth', '0']);
   return v;
 }
@@ -325,6 +326,30 @@ const tb = (names: string[]) => names.map((b) => b + '="{TemplateBinding ' + b +
 
 function bareTemplate(type: string, unit: string): string {
   const u2 = unit + unit;
+  if (type === 'ComboBox') {
+    // the ComboBox needs its popup and items presenter, by name; its parts have no name the theme's rules target,
+    // except the popup's Border#PopupBorder, which the class's dropdown rule styles
+    return [
+      '<Setter Property="Template">',
+      unit + '<!-- Bare look: the box, its text, the arrow and the dropdown; the theme draws hover and open on parts this template does not have -->',
+      unit + '<ControlTemplate>',
+      u2 + '<Grid ColumnDefinitions="*,Auto">',
+      u2 + unit + '<Border Grid.ColumnSpan="2" ' + tb(['Background', 'BorderBrush', 'BorderThickness', 'CornerRadius']) + ' />',
+      u2 + unit + '<TextBlock Margin="{TemplateBinding Padding}" VerticalAlignment="Center" Text="{TemplateBinding PlaceholderText}" Foreground="{TemplateBinding PlaceholderForeground}" IsVisible="{TemplateBinding SelectionBoxItem, Converter={x:Static ObjectConverters.IsNull}}" />',
+      u2 + unit + '<ContentControl Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" />',
+      u2 + unit + '<PathIcon Grid.Column="1" Width="12" Height="12" Margin="0,0,10,0" IsHitTestVisible="False" Foreground="{TemplateBinding Foreground}" Data="M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z" />',
+      u2 + unit + '<Popup Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen, Mode=TwoWay}" MinWidth="{Binding $parent[ComboBox].Bounds.Width}" MaxHeight="{TemplateBinding MaxDropDownHeight}" IsLightDismissEnabled="True" InheritsTransform="True">',
+      u2 + u2 + '<Border Name="PopupBorder" Background="{DynamicResource ComboBoxDropDownBackground}" BorderBrush="{DynamicResource ComboBoxDropDownBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="4">',
+      u2 + u2 + unit + '<ScrollViewer>',
+      u2 + u2 + u2 + '<ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />',
+      u2 + u2 + unit + '</ScrollViewer>',
+      u2 + u2 + '</Border>',
+      u2 + unit + '</Popup>',
+      u2 + '</Grid>',
+      unit + '</ControlTemplate>',
+      '</Setter>',
+    ].join('\n');
+  }
   if (type === 'TextBox') {
     // the TextBox needs its scroll viewer and text presenter, by name; the theme's hover and focus rules target
     // Border#PART_BorderElement, which this template does not have
@@ -384,6 +409,10 @@ export function setListItemsBare(text: string, listSelector: string, bare: boole
     if (r.error !== undefined && bare) return r;
     if (r.text !== undefined) out = r.text;
   }
+  // the theme also pads each item (ListBoxItemPadding): a bare list leaves all spacing to its own template
+  const pad = editStyleRuleOnly(out, listSelector.trim() + ' ListBoxItem', 'Padding', bare ? '0' : '');
+  if (pad.error !== undefined && bare) return pad;
+  if (pad.text !== undefined) out = pad.text;
   return { text: out };
 }
 
@@ -394,7 +423,7 @@ export function setBareLook(text: string, selector: string, bare: boolean): { te
   if (bare) {
     // the TextBox template uses x:Static: the file needs the XAML namespace
     const top = parseAxaml(out).root;
-    if (type === 'TextBox' && top && !top.attrs.some((a) => a.name === 'xmlns:x')) out = applyEdits(out, setAttr(out, top, 'xmlns:x', 'http://schemas.microsoft.com/winfx/2006/xaml'));
+    if ((type === 'TextBox' || type === 'ComboBox') && top && !top.attrs.some((a) => a.name === 'xmlns:x')) out = applyEdits(out, setAttr(out, top, 'xmlns:x', 'http://schemas.microsoft.com/winfx/2006/xaml'));
     for (const [p, v] of bareValues(type)) {
       const style = findStyles(parseAxaml(out).root, selector)[0];
       if (style && style.children.some((c) => localName(c.name) === 'Setter' && getAttr(c, 'Property')?.value === p)) continue;
@@ -428,12 +457,16 @@ export function setBareLook(text: string, selector: string, bare: boolean): { te
  * control itself, or for selectors that are not a control type with classes and one state.
  */
 export function templatePartsFor(selector: string, property?: string): string[] {
-  const m = /^([A-Za-z]\w*)((?:\.[\w-]+)*):([\w-]+)$/.exec(selector.trim());
-  if (!m) return [];
-  const rules = FLUENT_STATE_PARTS[m[1]]?.[m[3]] ?? [];
-  return rules
+  // the control may sit inside a class: ComboBox.pick ComboBoxItem:selected is a ComboBoxItem in its selected state
+  // two states (ListBoxItem:selected:pointerover) take the parts of each, once
+  const m = /^((?:[^\s/]+\s+)*)([A-Za-z]\w*)((?:\.[\w-]+)*)((?::[\w-]+)+)$/.exec(selector.trim());
+  if (!m || /\/template\//.test(selector)) return [];
+  const states = m[4].slice(1).split(':');
+  const rules = states.length === 1 ? FLUENT_STATE_PARTS[m[2]]?.[states[0]] ?? [] : states.flatMap((st) => (FLUENT_STATE_PARTS[m[2]]?.[st] ?? []).filter(([part]) => !part.startsWith('@')));
+  const out = rules
     .filter(([, props]) => property === undefined || props.includes(property))
-    .map(([part]) => (part.startsWith('@') ? `${m[1]}${m[2]} /template/ ${part.slice(1)}` : `${selector.trim()} /template/ ${part}`));
+    .map(([part]) => (part.startsWith('@') ? `${m[1]}${m[2]}${m[3]} /template/ ${part.slice(1)}` : `${selector.trim()} /template/ ${part}`));
+  return [...new Set(out)];
 }
 /** True when a state colour of this rule must also be set on a template part. */
 export function templatePartFor(selector: string, property: string): boolean {

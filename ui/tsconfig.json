@@ -1,0 +1,17 @@
+{
+  // Type checks the UI's TypeScript (esbuild bundles it without checking; scripts/build-ui.js).
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": ["components/**/*.ts", "*.ts", "css.d.ts", "../src/Features/*/Pages/**/*.ts", "../src/Features/*/Components/**/*.ts", "../src/Features/Components/*.ts"]
+}

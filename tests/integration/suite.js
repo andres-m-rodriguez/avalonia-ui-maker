@@ -60,7 +60,7 @@ exports.run = async function run() {
 
   await t('all commands are registered', async () => {
     const all = await vscode.commands.getCommands(true);
-    for (const c of ['newProject', 'openProject', 'openDesigner', 'openCodeBeside', 'build', 'run', 'stop', 'debug', 'release', 'addWindow', 'addUserControl', 'duplicateView', 'refresh', 'setWorkingProject', 'installTemplates']) {
+    for (const c of ['newProject', 'openProject', 'openDesigner', 'openCodeBeside', 'build', 'run', 'stop', 'debug', 'release', 'addWindow', 'addUserControl', 'duplicateView', 'setWorkingProject', 'installTemplates']) {
       assert.ok(all.includes('avaloniamaker.' + c), 'missing command avaloniamaker.' + c);
     }
   });
@@ -134,23 +134,25 @@ exports.run = async function run() {
     assert.ok(custom, 'no designer tab: ' + tabs.map((x) => x.label).join(','));
   });
 
-  const panel = { webview: { postMessage: async () => true } };
+  // the designer's messages, run as its panel would send them (DesignerProvider.request)
+  const send = (msg) => api.provider.request(view, msg);
+  const ops = async (list) => ((await send({ type: 'ops', ops: list })).find((e) => e.kind === 'select') || {}).path;
   const text = () => view.getText();
 
   await t('designer op: insert a control with attributes', async () => {
-    const sel = await api.provider.applyOps(view, { type: 'ops', ops: [{ type: 'insert', parent: '0.1', tag: 'CheckBox', attrs: { Content: 'Hi' } }] });
+    const sel = await ops([{ type: 'insert', parent: '0.1', tag: 'CheckBox', attrs: { Content: 'Hi' } }]);
     assert.ok(text().includes('<CheckBox Content="Hi" />'), text());
     assert.strictEqual(sel, '0.1.1');
   });
 
   await t('designer op: move, setProps, duplicate, remove keep the document well formed', async () => {
-    await api.provider.applyOps(view, { type: 'ops', ops: [{ type: 'setProps', paths: ['0.1.1'], changes: { Margin: '4', Content: null } }] });
+    await ops([{ type: 'setProps', paths: ['0.1.1'], changes: { Margin: '4', Content: null } }]);
     assert.ok(/<CheckBox Margin="4" \/>/.test(text()), text());
-    await api.provider.applyOps(view, { type: 'ops', ops: [{ type: 'duplicate', paths: ['0.1.0'] }] });
+    await ops([{ type: 'duplicate', paths: ['0.1.0'] }]);
     assert.ok(text().includes('x:Name="lbl1"'), 'unique name for the copy');
-    await api.provider.applyOps(view, { type: 'ops', ops: [{ type: 'move', path: '0.1.1', parent: '0', index: 0 }] });
+    await ops([{ type: 'move', path: '0.1.1', parent: '0', index: 0 }]);
     assert.ok(text().indexOf('lbl1') < text().indexOf('<Button'), 'moved before the button');
-    await api.provider.applyOps(view, { type: 'ops', ops: [{ type: 'remove', paths: ['0.0'] }] });
+    await ops([{ type: 'remove', paths: ['0.0'] }]);
     assert.ok(!text().includes('lbl1'), 'removed');
     const { parseAxaml } = require(path.join(__dirname, '..', '..', 'out', 'axaml', 'parser'));
     assert.deepStrictEqual(parseAxaml(text()).errors, []);
@@ -158,7 +160,7 @@ exports.run = async function run() {
 
   await t('Ctrl+Z style undo restores the document', async () => {
     const before = text();
-    await api.provider.applyOps(view, { type: 'ops', ops: [{ type: 'setProps', paths: [''], changes: { Title: 'Changed' } }] });
+    await ops([{ type: 'setProps', paths: [''], changes: { Title: 'Changed' } }]);
     assert.ok(text().includes('Title="Changed"'));
     await vscode.window.showTextDocument(view, { preview: false, viewColumn: vscode.ViewColumn.Beside });
     await vscode.commands.executeCommand('undo');
@@ -166,37 +168,37 @@ exports.run = async function run() {
   });
 
   await t('wire an event: attribute set and a compilable stub added to the code-behind', async () => {
-    await api.provider.wireEvent(view, '0.0', 'Click');
+    await send({ type: 'wireEvent', path: '0.0', event: 'Click' });
     assert.ok(/Click="go_Click"/.test(text()), text());
     assert.ok(cs.getText().includes('private void go_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)'), cs.getText());
     // wiring again is idempotent
     const csBefore = cs.getText();
-    await api.provider.wireEvent(view, '0.0', 'Click');
+    await send({ type: 'wireEvent', path: '0.0', event: 'Click' });
     assert.strictEqual(cs.getText(), csBefore);
   });
 
   await t('rename a control: AXAML and code-behind references follow', async () => {
-    await api.provider.applyOps(view, { type: 'ops', ops: [{ type: 'setProps', paths: ['0.1.0'], changes: { Name: 'status' } }] });
+    await ops([{ type: 'setProps', paths: ['0.1.0'], changes: { Name: 'status' } }]);
     assert.ok(text().includes('x:Name="status"'), text());
     assert.ok(cs.getText().includes('status.Text') && !cs.getText().includes('lbl.Text'), cs.getText());
   });
 
   await t('copy and paste through the clipboard create uniquely named controls', async () => {
-    await api.provider.copy(view, ['0.0'], false, panel);
+    await send({ type: 'copy', paths: ['0.0'] });
     const clip = await vscode.env.clipboard.readText();
     assert.ok(clip.startsWith('<Button'), clip);
-    await api.provider.paste(view, '0.1', undefined, panel);
+    await send({ type: 'paste', parent: '0.1' });
     assert.ok(/x:Name="go1"/.test(text()), text());
-    await api.provider.copy(view, ['0.1.1'], true, panel); // cut
+    await send({ type: 'copy', paths: ['0.1.1'], cut: true });
     assert.ok(!/x:Name="go1"/.test(text()), 'cut removed it');
   });
 
   await t('binding a property makes it reactive and sets DataContext', async () => {
-    await api.provider.applyOps(view, { type: 'ops', ops: [{ type: 'setProps', paths: ['0.1.0'], changes: { Text: '{Binding Caption}' } }] });
+    await ops([{ type: 'setProps', paths: ['0.1.0'], changes: { Text: '{Binding Caption}' } }]);
     const before = cs.getText();
     fs.writeFileSync(path.join(PROJ, 'TestView.axaml.cs'), before.replace('var s = lbl.Text;', 'var s = 1;').replace('InitializeComponent();', 'InitializeComponent();').replace('public partial class TestView : Window\n{', 'public partial class TestView : Window\n{\n    public string Caption { get; set; } = "x";'));
     await sleep(500);
-    await api.provider.makeBindingWork(view, 'Caption');
+    await send({ type: 'ops', ops: [], bind: 'Caption' });
     const after = cs.getText();
     assert.ok(after.includes('DataContext = this;'), after);
     assert.ok(after.includes('NotifyPropertyChanged(nameof(Caption))'), after);

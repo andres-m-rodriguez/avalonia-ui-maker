@@ -5,6 +5,7 @@
  * the code-behind generator and the AXAML IntelliSense provider.
  */
 
+import { buildDesignData } from './designData';
 import { EXTRA_ATTACHED, EXTRA_PROPS } from './catalogExtra';
 
 export type PropKind = 'string' | 'number' | 'bool' | 'tristate' | 'enum' | 'color' | 'thickness' | 'corner' | 'font' | 'image' | 'text';
@@ -363,6 +364,11 @@ export const CONTROLS: ControlDef[] = [
     props: [P('Background', 'color', 'Brush', 'Background brush.'), P('BorderBrush', 'color', 'Brush', 'Border brush.'), P('BorderThickness', 'thickness', 'Appearance', 'Border thickness.', undefined, '0'), P('CornerRadius', 'corner', 'Appearance', 'Corner radius.', undefined, '0'), P('Padding', 'thickness', 'Layout', 'Inner spacing.', undefined, '0'), P('BoxShadow', 'string', 'Appearance', 'Shadow, e.g. "0 2 8 0 #40000000".')],
   }),
   def({
+    tag: 'ContentControl', section: 'Containers', desc: 'Shows one thing: a view, a control or text. Bind Content to swap what it shows.', container: 'single', contentProp: 'Content',
+    snippet: '<ContentControl>\n</ContentControl>',
+    props: [P('Content', 'text', 'Common', 'What it shows: text, or a binding such as {Binding SelectedPage}. A child dropped inside is used instead.'), ...CONTENT, ...TEMPLATED],
+  }),
+  def({
     tag: 'ScrollViewer', section: 'Containers', desc: 'Scrolls its content.', container: 'single',
     snippet: '<ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">\n</ScrollViewer>',
     props: [P('HorizontalScrollBarVisibility', 'enum', 'Behavior', 'Horizontal scroll bar visibility.', ['Disabled', 'Auto', 'Hidden', 'Visible'], 'Disabled'), P('VerticalScrollBarVisibility', 'enum', 'Behavior', 'Vertical scroll bar visibility.', ['Disabled', 'Auto', 'Hidden', 'Visible'], 'Auto'), P('AllowAutoHide', 'bool', 'Behavior', 'Hide scroll bars automatically.', undefined, 'True')],
@@ -405,7 +411,7 @@ export const CONTROLS: ControlDef[] = [
     props: [P('SelectedIndex', 'number', 'Behavior', 'Index of the selected item.', undefined, '-1'), P('SelectionMode', 'enum', 'Behavior', 'How many items can be selected.', ['Single', 'Multiple', 'Toggle', 'AlwaysSelected'], 'Single'), P('ItemsSource', 'string', 'Data', 'Bound items collection.'), ...TEMPLATED],
     events: [EV('SelectionChanged', SEL, 'Occurs when the selection changes.')],
   }),
-  def({ tag: 'ListBoxItem', section: '', desc: 'An item of a ListBox.', container: 'single', contentProp: 'Content', snippet: '<ListBoxItem Content="Item" />', props: [P('Content', 'text', 'Appearance', 'Item content.'), P('IsSelected', 'bool', 'Behavior', 'Whether the item is selected.', undefined, 'False'), ...CONTENT, ...TEMPLATED] }),
+  def({ tag: 'ListBoxItem', section: 'Lists', desc: 'One fixed item of a ListBox. Drop it in a ListBox, then put text or controls inside it.', container: 'single', contentProp: 'Content', snippet: '<ListBoxItem Content="Item" />', props: [P('Content', 'text', 'Appearance', 'Item content.'), P('IsSelected', 'bool', 'Behavior', 'Whether the item is selected.', undefined, 'False'), ...CONTENT, ...TEMPLATED] }),
   def({
     tag: 'TreeView', section: 'Lists', desc: 'A hierarchical tree.', container: 'items', defaultEvent: 'SelectionChanged',
     snippet: '<TreeView>\n    <TreeViewItem Header="Node 1">\n        <TreeViewItem Header="Child" />\n    </TreeViewItem>\n    <TreeViewItem Header="Node 2" />\n</TreeView>',
@@ -603,6 +609,7 @@ export const THEME_VALIGN: Record<string, string> = {
 export const THEME_HALIGN: Record<string, string> = { DatePicker: 'Left', TimePicker: 'Left', CalendarDatePicker: 'Left' };
 
 export function buildWebviewCatalog() {
+  const design = buildDesignData();
   const types: Record<string, { container: ContainerKind; props: PropDef[]; events: EventDef[]; defaultEvent: string; contentProp?: string; hAlign?: string; vAlign?: string; desc: string; note?: string }> = {};
   for (const c of CONTROLS) {
     types[c.tag] = {
@@ -627,5 +634,6 @@ export function buildWebviewCatalog() {
     namedColors: NAMED_COLORS,
     fontFamilies: FONT_FAMILIES,
     fontSizes: FONT_SIZES,
+    design,
   };
 }

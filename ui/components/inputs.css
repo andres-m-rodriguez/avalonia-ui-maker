@@ -1,0 +1,31 @@
+/* TextInput and Select (inputs.js). The wrapper draws the box, so prefixes and arrows sit inside it. */
+.ui-input, .ui-select {
+  position: relative; display: flex; align-items: center; gap: 6px; min-width: 0;
+  height: var(--uc-h); padding: 0 10px; border: 1px solid var(--w-line-strong); border-radius: var(--uc-radius);
+  background: var(--w-sunken); color: var(--w-text);
+  transition: border-color var(--uc-ease), box-shadow var(--uc-ease), background-color var(--uc-ease);
+}
+.ui-input:hover:not(.is-disabled):not(.is-readonly), .ui-input.is-hover,
+.ui-select:hover:not(.is-disabled), .ui-select.is-hover { border-color: color-mix(in srgb, var(--w-text) 40%, transparent); }
+.ui-input:focus-within, .ui-input.is-focus, .ui-select:focus-within, .ui-select.is-focus {
+  border-color: var(--ui-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-accent) 25%, transparent);
+}
+.ui-input.is-invalid, .ui-select.is-invalid { border-color: var(--uc-danger); }
+.ui-input.is-invalid:focus-within, .ui-select.is-invalid:focus-within { box-shadow: 0 0 0 3px var(--uc-danger-tint); }
+.ui-input.is-disabled, .ui-select.is-disabled { opacity: .5; }
+.ui-input.is-readonly { background: transparent; border-style: dashed; }
+
+.ui-input-control, .ui-select-control {
+  flex: 1; min-width: 0; height: 100%; margin: 0; padding: 0; border: 0 !important; outline: none !important; box-shadow: none !important;
+  background: transparent !important; color: inherit; font: 13px/1 var(--uc-font);
+}
+.ui-input-control::placeholder { color: var(--w-faint); }
+.ui-input-control:disabled, .ui-select-control:disabled { cursor: not-allowed; }
+.ui-mono .ui-input-control { font-family: var(--uc-mono); font-size: 12px; }
+.ui-input-prefix, .ui-input-suffix { display: inline-flex; align-items: center; flex: none; color: var(--w-muted); font-size: 12px; }
+
+/* the native arrow is hidden (also over ui/designer.css's select rule) and drawn by the wrapper */
+.ui-select { padding-right: 0; }
+.ui-select-control { -webkit-appearance: none; appearance: none; padding-right: 28px !important; background-image: none !important; cursor: pointer; text-overflow: ellipsis; }
+.ui-select-control option { background: var(--w-panel); color: var(--w-text); }
+.ui-select-arrow { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); display: inline-flex; color: var(--w-muted); pointer-events: none; }

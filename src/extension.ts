@@ -1,5 +1,3 @@
-import { ControlSpec } from './axaml/controlGen';
-import { FormSpec } from './axaml/formGen';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -7,7 +5,6 @@ import { DESIGNER_VIEW_TYPE, DesignerProvider } from './designerProvider';
 import { DotnetTools, ViewKind, axamlTemplate, csTemplate } from './dotnetTools';
 import { registerIntelliSense } from './intellisenseProvider';
 import { ProjectState, findProjectsIn, readProject } from './projectInfo';
-import { SideItem, SidebarProvider } from './sidebar';
 
 export function activate(ctx: vscode.ExtensionContext) {
   const state = new ProjectState(ctx);
@@ -16,9 +13,6 @@ export function activate(ctx: vscode.ExtensionContext) {
 
   const provider = DesignerProvider.register(ctx);
   registerIntelliSense(ctx);
-
-  const sidebar = new SidebarProvider(state, tools);
-  ctx.subscriptions.push(vscode.window.createTreeView('avaloniamaker.sidebar', { treeDataProvider: sidebar, showCollapseAll: true }));
 
   // ------------------------------------------------------------------ status bar
   const mk = (text: string, command: string, tooltip: string, priority: number) => {
@@ -56,23 +50,16 @@ export function activate(ctx: vscode.ExtensionContext) {
   };
   updateStatus();
 
-  const refreshAll = () => {
-    updateStatus();
-    sidebar.refresh();
-  };
   ctx.subscriptions.push(
-    state.onDidChange(refreshAll),
-    tools.onRunningChanged(refreshAll),
-    vscode.window.onDidChangeActiveTextEditor(refreshAll),
-    vscode.workspace.onDidChangeWorkspaceFolders(refreshAll)
+    state.onDidChange(updateStatus),
+    tools.onRunningChanged(updateStatus),
+    vscode.window.onDidChangeActiveTextEditor(updateStatus),
+    vscode.workspace.onDidChangeWorkspaceFolders(updateStatus)
   );
-  const watcher = vscode.workspace.createFileSystemWatcher('**/*.{axaml,cs,csproj,png,jpg,ico,json}');
-  ctx.subscriptions.push(watcher, watcher.onDidCreate(() => sidebar.refresh()), watcher.onDidDelete(() => sidebar.refresh()), watcher.onDidChange(() => sidebar.refresh()));
 
   // ------------------------------------------------------------------ helpers
   const axamlUriFrom = (arg?: unknown): vscode.Uri | undefined => {
     if (arg instanceof vscode.Uri) return arg;
-    if (arg instanceof SideItem && arg.data?.file) return vscode.Uri.file(arg.data.file);
     const active = vscode.window.activeTextEditor?.document.uri;
     if (active && active.fsPath.toLowerCase().endsWith('.axaml')) return active;
     return DesignerProvider.lastActive;
@@ -92,12 +79,10 @@ export function activate(ctx: vscode.ExtensionContext) {
   reg('avaloniamaker.createComponent', (from?: unknown) => tools.createComponent(from instanceof vscode.Uri ? from : undefined));
   // used by the designer's page bar: the new page is created beside the page that asked and replaces it
   reg('avaloniamaker.addPage', (kind: ViewKind, from?: vscode.Uri) => tools.addView(kind, from));
-  reg('avaloniamaker.createControl', (spec: ControlSpec, from?: vscode.Uri) => tools.createControlView(spec, from));
-  reg('avaloniamaker.createForm', (spec: FormSpec, from?: vscode.Uri) => tools.createFormView(spec, from));
   reg('avaloniamaker.openPage', (target: vscode.Uri, from?: vscode.Uri) => provider.openPage(target, from));
-  reg('avaloniamaker.refresh', () => refreshAll());
+  reg('avaloniamaker.componentGallery', () => provider.openGallery());
 
-  reg('avaloniamaker.duplicateView', async (item?: SideItem | vscode.Uri) => {
+  reg('avaloniamaker.duplicateView', async (item?: vscode.Uri) => {
     const uri = axamlUriFrom(item);
     if (!uri) return;
     // from the designer's page bar the copy replaces the page it was made from
@@ -167,19 +152,6 @@ export function activate(ctx: vscode.ExtensionContext) {
       { placeHolder: 'Choose the working project' }
     );
     if (pick) await state.setWorking(pick.file);
-  });
-
-  reg('avaloniamaker.openRecentInNewWindow', async (item?: SideItem) => {
-    const f = item?.data?.csproj;
-    if (f) await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(path.dirname(f)), { forceNewWindow: true });
-  });
-  reg('avaloniamaker.revealRecent', async (item?: SideItem) => {
-    const f = item?.data?.csproj;
-    if (f) await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(f));
-  });
-  reg('avaloniamaker.removeRecent', async (item?: SideItem) => {
-    const f = item?.data?.csproj;
-    if (f) await state.forget(f);
   });
 
   // exposed for the integration tests

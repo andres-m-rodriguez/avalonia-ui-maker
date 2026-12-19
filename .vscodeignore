@@ -9,3 +9,10 @@ tsconfig.json
 .vscode-test/**
 tests/**
 .github/**
+intentions.md
+scripts/**
+out/ui/gallery.html
+ui/**/*.ts
+ui/components/*.css
+ui/gallery.css
+ui/tsconfig.json

@@ -3,10 +3,9 @@ import { ChildProcess, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { ProjectInfo, ProjectState, classifyAxaml, findProjectFor, listFiles, readProject } from './projectInfo';
-import { FormSpec, formAxaml, formCodeBehind } from './axaml/formGen';
-import { ControlSpec, controlAxaml, modelCs, specProblem } from './axaml/controlGen';
+import { ProjectInfo, ProjectState, findProjectFor, listFiles, readProject } from './projectInfo';
 import { componentAxaml, componentCs } from './axaml/component';
+import { ViewKind, axamlTemplate, csTemplate, namespaceOfView, rootNamespace } from './Features/Common/Project/views';
 
 const DIAG_RE = /^(?<file>.+?)\((?<line>\d+),(?<col>\d+)(?:,(?<eline>\d+),(?<ecol>\d+))?\):\s+(?<sev>error|warning)\s+(?<code>[A-Za-z]+\d+):\s+(?<msg>.*?)(?:\s+\[[^\]]+\])?\s*$/;
 
@@ -384,7 +383,13 @@ export class DotnetTools {
     const fromProject = from ? findProjectFor(from.fsPath) : undefined;
     const p = (fromProject ? readProject(fromProject) : undefined) ?? (await this.project());
     if (!p) return undefined;
-    const dir = from ? path.dirname(from.fsPath) : p.dir;
+    // the folder: the open page's folder first, then Pages, any folder of the project, or a new one
+    const here = from ? path.relative(p.dir, path.dirname(from.fsPath)).replace(/\\/g, '/') : '';
+    const start = here && !here.startsWith('..') ? here : kind === 'Window' || kind === 'Dialog' ? '' : 'Pages';
+    const folder = await pickProjectFolder(p.dir, start, 'Folder for the new ' + (kind === 'Dialog' ? 'dialog' : kind));
+    if (folder === undefined) return undefined;
+    const dir = ensureFolder(p.dir, folder);
+    if (!dir) { void vscode.window.showErrorMessage('That folder is not inside the project.'); return undefined; }
     const label = kind === 'Dialog' ? 'Dialog' : kind;
     const name = await vscode.window.showInputBox({
       prompt: `${label} name`,
@@ -396,7 +401,8 @@ export class DotnetTools {
       },
     });
     if (!name) return undefined;
-    const ns = (from ? namespaceOfView(from.fsPath) : undefined) ?? rootNamespace(p);
+    // beside the open page it shares its namespace; elsewhere the folder names it (Pages gives Root.Pages)
+    const ns = (from && folder === here ? namespaceOfView(from.fsPath) : undefined) ?? folderNamespace(rootNamespace(p), folder);
     const file = path.join(dir, name + '.axaml');
     fs.writeFileSync(file, axamlTemplate(kind, ns, name));
     fs.writeFileSync(file + '.cs', csTemplate(kind, ns, name));
@@ -414,17 +420,8 @@ export class DotnetTools {
     const p = (fromProject ? readProject(fromProject) : undefined) ?? (await this.project());
     if (!p) return undefined;
     // the folder of the component: Components by default, any folder of the project, or a new one
-    const known = projectFolders(p.dir);
-    const NEW = 'New folder...';
-    const choices = [...new Set(['Components', ...known.filter((f) => f !== '')])];
-    const pick = await vscode.window.showQuickPick([...choices.map((f) => ({ label: f })), { label: '(project folder)' }, { label: NEW }], { title: 'Folder for the component', placeHolder: 'Components' });
-    if (!pick) return undefined;
-    let folder = pick.label === '(project folder)' ? '' : pick.label;
-    if (pick.label === NEW) {
-      const typed = await vscode.window.showInputBox({ prompt: 'Folder, such as Components/Navigation', value: 'Components', validateInput: (v) => folderProblem(v.trim().replace(/\\/g, '/')) || undefined });
-      if (typed === undefined) return undefined;
-      folder = typed.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-    }
+    const folder = await pickProjectFolder(p.dir, 'Components', 'Folder for the component');
+    if (folder === undefined) return undefined;
     const dir = ensureFolder(p.dir, folder);
     if (!dir) { void vscode.window.showErrorMessage('That folder is not inside the project.'); return undefined; }
     const taken = (v: string) => fs.existsSync(path.join(dir, v + '.axaml')) || fs.existsSync(path.join(dir, v + '.axaml.cs'));
@@ -445,43 +442,6 @@ export class DotnetTools {
     const file = path.join(dir, name + '.axaml');
     fs.writeFileSync(file, componentAxaml(ns, name));
     fs.writeFileSync(file + '.cs', componentCs(ns, name));
-    this.state.notifyChanged();
-    await vscode.commands.executeCommand('avaloniamaker.openPage', vscode.Uri.file(file), from);
-    return file;
-  }
-
-  /** Writes a UserControl with the form of a class (the wizard of the designer), beside the page that asked, and opens it. */
-  async createFormView(spec: FormSpec, from?: vscode.Uri): Promise<string | undefined> {
-    const fromProject = from ? findProjectFor(from.fsPath) : undefined;
-    const p = (fromProject ? readProject(fromProject) : undefined) ?? (await this.project());
-    const dir = spec.folder && p ? ensureFolder(p.dir, spec.folder) : from ? path.dirname(from.fsPath) : p?.dir;
-    if (!dir) return undefined;
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(spec.name)) { void vscode.window.showErrorMessage(`"${spec.name}" is not a valid C# class name.`); return undefined; }
-    const file = path.join(dir, spec.name + '.axaml');
-    if (fs.existsSync(file) || fs.existsSync(file + '.cs')) { void vscode.window.showErrorMessage(`${spec.name}.axaml already exists.`); return undefined; }
-    fs.writeFileSync(file, formAxaml(spec));
-    fs.writeFileSync(file + '.cs', formCodeBehind(spec));
-    this.state.notifyChanged();
-    await vscode.commands.executeCommand('avaloniamaker.openPage', vscode.Uri.file(file), from);
-    return file;
-  }
-
-  /** Writes a UserControl, and the class it shows when the wizard asked for a new one, beside the page that asked, and opens it. */
-  async createControlView(spec: ControlSpec, from?: vscode.Uri): Promise<string | undefined> {
-    const fromProject = from ? findProjectFor(from.fsPath) : undefined;
-    const p = (fromProject ? readProject(fromProject) : undefined) ?? (await this.project());
-    const dir = spec.folder && p ? ensureFolder(p.dir, spec.folder) : from ? path.dirname(from.fsPath) : p?.dir;
-    if (!dir) return undefined;
-    const problem = specProblem(spec);
-    if (problem) { void vscode.window.showErrorMessage(problem); return undefined; }
-    const file = path.join(dir, spec.name + '.axaml');
-    const modelDir = spec.modelFolder !== undefined && p ? ensureFolder(p.dir, spec.modelFolder) ?? dir : dir;
-    const modelFile = path.join(modelDir, spec.model.name + '.cs');
-    if (fs.existsSync(file) || fs.existsSync(file + '.cs')) { void vscode.window.showErrorMessage(`${spec.name}.axaml already exists.`); return undefined; }
-    if (spec.model.mode === 'new' && fs.existsSync(modelFile)) { void vscode.window.showErrorMessage(`${spec.model.name}.cs already exists.`); return undefined; }
-    if (spec.model.mode === 'new') fs.writeFileSync(modelFile, modelCs(spec));
-    fs.writeFileSync(file, controlAxaml(spec));
-    fs.writeFileSync(file + '.cs', csTemplate('UserControl', spec.ns, spec.name));
     this.state.notifyChanged();
     await vscode.commands.executeCommand('avaloniamaker.openPage', vscode.Uri.file(file), from);
     return file;
@@ -524,63 +484,23 @@ export function findOutputDll(p: ProjectInfo, config: string, tfm?: string): str
   return pool.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
 }
 
-export function rootNamespace(p: ProjectInfo): string {
-  let ns = p.name;
-  try {
-    const m = /<RootNamespace>\s*([^<]+?)\s*<\/RootNamespace>/i.exec(fs.readFileSync(p.csproj, 'utf8'));
-    if (m) ns = m[1];
-  } catch {
-    /* default */
-  }
-  return ns.replace(/[^A-Za-z0-9_.]/g, '_').replace(/^(\d)/, '_$1');
-}
+export { rootNamespace, namespaceOfView, VIEW_KINDS, axamlTemplate, csTemplate } from './Features/Common/Project/views';
+export type { ViewKind } from './Features/Common/Project/views';
 
-/** The namespace of a view, from the x:Class of its AXAML (everything before the class name). */
-export function namespaceOfView(axamlFile: string): string | undefined {
-  const cls = classifyAxaml(axamlFile).xClass;
-  return cls && cls.includes('.') ? cls.slice(0, cls.lastIndexOf('.')) : undefined;
-}
-
-export type ViewKind = 'Window' | 'UserControl' | 'Dialog' | 'Page' | 'TabbedPage' | 'CarouselPage' | 'DrawerPage';
-
-/** View kinds a new file can be made as. */
-export const VIEW_KINDS: ViewKind[] = ['Window', 'UserControl', 'Dialog', 'Page', 'TabbedPage', 'CarouselPage', 'DrawerPage'];
-
-/** What a new page that hosts other pages starts with, so it shows something and can be filled in. */
-const PAGE_HOST_BODY: Partial<Record<ViewKind, string>> = {
-  TabbedPage: '    <ContentPage Header="Tab 1">\n        <Grid>\n        </Grid>\n    </ContentPage>\n    <ContentPage Header="Tab 2">\n        <Grid>\n        </Grid>\n    </ContentPage>\n',
-  CarouselPage: '    <ContentPage Header="Page 1">\n        <Grid>\n        </Grid>\n    </ContentPage>\n    <ContentPage Header="Page 2">\n        <Grid>\n        </Grid>\n    </ContentPage>\n',
-  DrawerPage: '    <DrawerPage.Drawer>\n        <StackPanel>\n        </StackPanel>\n    </DrawerPage.Drawer>\n    <ContentPage Header="Home">\n        <Grid>\n        </Grid>\n    </ContentPage>\n',
-};
-
-export function axamlTemplate(viewKind: ViewKind, ns: string, name: string): string {
-  // a dialog is a Window that sizes to its content, cannot be resized and opens over its owner
-  // Page is abstract in Avalonia 12, so a page is a ContentPage
-  const kind = viewKind === 'Dialog' ? 'Window' : viewKind === 'Page' ? 'ContentPage' : viewKind;
-  const title = kind === 'Window' ? `\n        Title="${name}"` + (viewKind === 'Dialog' ? '\n        WindowStartupLocation="CenterOwner" SizeToContent="WidthAndHeight" CanResize="False"' : '') : '';
-  const size = kind === 'Window' ? 'd:DesignWidth="800" d:DesignHeight="450"' : 'd:DesignWidth="400" d:DesignHeight="300"';
-  return `<${kind} xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d" ${size}
-        x:Class="${ns}.${name}"${title}>
-${PAGE_HOST_BODY[viewKind] ?? '    <Grid>\n    </Grid>\n'}</${kind}>
-`;
-}
-
-export function csTemplate(viewKind: ViewKind, ns: string, name: string): string {
-  const kind = viewKind === 'Dialog' ? 'Window' : viewKind === 'Page' ? 'ContentPage' : viewKind;
-  return `using Avalonia.Controls;
-
-namespace ${ns};
-
-public partial class ${name} : ${kind}
-{
-    public ${name}()
-    {
-        InitializeComponent();
-    }
-}
-`;
+/**
+ * Asks for a folder of the project: the given one first, the project's folders, the project folder itself, or a new
+ * one typed in (created later by ensureFolder). '' is the project folder; undefined when cancelled.
+ */
+async function pickProjectFolder(projectDir: string, first: string, title: string): Promise<string | undefined> {
+  const ROOT = '(project folder)';
+  const NEW = 'New folder...';
+  const known = projectFolders(projectDir).filter((f) => f !== '');
+  const choices = [...new Set([first || ROOT, ...known, ROOT].filter(Boolean))];
+  const pick = await vscode.window.showQuickPick([...choices.map((f) => ({ label: f })), { label: NEW }], { title, placeHolder: first || ROOT });
+  if (!pick) return undefined;
+  if (pick.label === ROOT) return '';
+  if (pick.label !== NEW) return pick.label;
+  const typed = await vscode.window.showInputBox({ prompt: 'Folder, such as Pages/Todos', value: first, validateInput: (v) => folderProblem(v.trim().replace(/\\/g, '/')) || undefined });
+  if (typed === undefined) return undefined;
+  return typed.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
 }

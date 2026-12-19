@@ -20,5 +20,11 @@
   },
   "include": [
     "src"
+  ],
+  // the features' Pages and Components are webview code, checked and bundled by ui/tsconfig.json
+  "exclude": [
+    "src/Features/*/Pages/**",
+    "src/Features/*/Components/**",
+    "src/Features/Components/*.ts"
   ]
 }

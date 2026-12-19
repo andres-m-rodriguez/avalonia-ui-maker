@@ -2,7 +2,7 @@
   "name": "avalonia-ui-maker",
   "displayName": "Avalonia UI Maker",
   "description": "Visual drag-and-drop designer for Avalonia AXAML in VS Code: toolbox, property grid, events, IntelliSense, and build/run/debug/release buttons.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "local",
   "license": "MIT",
   "repository": {
@@ -40,24 +40,6 @@
     }
   },
   "contributes": {
-    "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "avaloniamaker",
-          "title": "Avalonia UI Maker",
-          "icon": "media/sidebar-icon.svg"
-        }
-      ]
-    },
-    "views": {
-      "avaloniamaker": [
-        {
-          "id": "avaloniamaker.sidebar",
-          "name": "Designer",
-          "contextualTitle": "Avalonia UI Maker"
-        }
-      ]
-    },
     "languages": [
       {
         "id": "axaml",
@@ -97,6 +79,11 @@
       }
     ],
     "commands": [
+      {
+        "command": "avaloniamaker.componentGallery",
+        "title": "Open Component Gallery",
+        "category": "Avalonia UI Maker"
+      },
       {
         "command": "avaloniamaker.newProject",
         "title": "New Avalonia Project",
@@ -176,12 +163,6 @@
         "icon": "$(copy)"
       },
       {
-        "command": "avaloniamaker.refresh",
-        "title": "Refresh Sidebar",
-        "category": "Avalonia UI Maker",
-        "icon": "$(refresh)"
-      },
-      {
         "command": "avaloniamaker.setWorkingProject",
         "title": "Set Working Project",
         "category": "Avalonia UI Maker"
@@ -190,24 +171,6 @@
         "command": "avaloniamaker.installTemplates",
         "title": "Install Avalonia Project Templates",
         "category": "Avalonia UI Maker"
-      },
-      {
-        "command": "avaloniamaker.openRecentInNewWindow",
-        "title": "Open Recent Project in New Window",
-        "category": "Avalonia UI Maker",
-        "icon": "$(multiple-windows)"
-      },
-      {
-        "command": "avaloniamaker.revealRecent",
-        "title": "Reveal Project in File Explorer",
-        "category": "Avalonia UI Maker",
-        "icon": "$(folder)"
-      },
-      {
-        "command": "avaloniamaker.removeRecent",
-        "title": "Remove from Recent Projects",
-        "category": "Avalonia UI Maker",
-        "icon": "$(close)"
       }
     ],
     "menus": {
@@ -228,64 +191,6 @@
           "command": "avaloniamaker.openDesigner",
           "when": "resourceExtname == .axaml",
           "group": "navigation@5"
-        }
-      ],
-      "view/title": [
-        {
-          "command": "avaloniamaker.newProject",
-          "when": "view == avaloniamaker.sidebar",
-          "group": "navigation@1"
-        },
-        {
-          "command": "avaloniamaker.refresh",
-          "when": "view == avaloniamaker.sidebar",
-          "group": "navigation@2"
-        }
-      ],
-      "view/item/context": [
-        {
-          "command": "avaloniamaker.addWindow",
-          "when": "view == avaloniamaker.sidebar && viewItem == windowsGroup",
-          "group": "inline"
-        },
-        {
-          "command": "avaloniamaker.addUserControl",
-          "when": "view == avaloniamaker.sidebar && viewItem == controlsGroup",
-          "group": "inline"
-        },
-        {
-          "command": "avaloniamaker.duplicateView",
-          "when": "view == avaloniamaker.sidebar && viewItem == view",
-          "group": "inline"
-        },
-        {
-          "command": "avaloniamaker.openRecentInNewWindow",
-          "when": "view == avaloniamaker.sidebar && viewItem == recent",
-          "group": "inline@1"
-        },
-        {
-          "command": "avaloniamaker.revealRecent",
-          "when": "view == avaloniamaker.sidebar && viewItem == recent",
-          "group": "inline@2"
-        },
-        {
-          "command": "avaloniamaker.removeRecent",
-          "when": "view == avaloniamaker.sidebar && viewItem == recent",
-          "group": "inline@3"
-        }
-      ],
-      "commandPalette": [
-        {
-          "command": "avaloniamaker.openRecentInNewWindow",
-          "when": "false"
-        },
-        {
-          "command": "avaloniamaker.revealRecent",
-          "when": "false"
-        },
-        {
-          "command": "avaloniamaker.removeRecent",
-          "when": "false"
         }
       ]
     },
@@ -361,7 +266,7 @@
     }
   },
   "scripts": {
-    "compile": "tsc -p ./",
+    "compile": "tsc -p ./ && tsc -p ui && node scripts/build-ui.js",
     "watch": "tsc -watch -p ./",
     "test": "npm run compile && node --test \"tests/*.test.js\"",
     "package": "npm run compile && vsce package",
@@ -372,6 +277,7 @@
     "@types/vscode": "^1.85.0",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^3.0.0",
+    "esbuild": "^0.28.2",
     "jsdom": "^26.0.0",
     "typescript": "^5.6.0"
   }

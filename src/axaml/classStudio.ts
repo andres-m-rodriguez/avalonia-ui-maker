@@ -191,6 +191,47 @@ export function setBrushTone(text: string, key: string, theme: 'Light' | 'Dark',
   return b.text === undefined ? { error: b.error } : { text: b.text };
 }
 
+/** Element types whose value is their text: <Color>, <x:Double>, <CornerRadius>, <Thickness>, <FontFamily>, <x:String>. */
+const TEXT_VALUE = /^(Color|Double|CornerRadius|Thickness|FontFamily|String|Int32|Boolean)$/;
+
+/**
+ * Sets the value of an existing resource where it is: one theme of a themed resource (theme given), or the plain
+ * entry (no theme). A SolidColorBrush gets its Color; a Color, number, CornerRadius, Thickness or FontFamily its text.
+ * A gradient or any other shape is refused, to be edited in the file.
+ */
+export function setResourceValue(text: string, key: string, value: string, theme?: 'Light' | 'Dark'): { text?: string; error?: string } {
+  if (!value) return { error: 'Give it a value.' };
+  if (/[<>]/.test(value)) return { error: 'A value cannot contain < or >.' };
+  const root = parseAxaml(text).root;
+  if (!root) return { error: 'The file has AXAML errors.' };
+  let entry: AxamlNode | undefined;
+  if (theme) {
+    for (const dict of themeDictionaries(root, theme)) { entry = entryIn(dict, key); if (entry) break; }
+    if (!entry) return { error: key + ' has no ' + theme + ' value in this file.' };
+  } else {
+    const find = (n: AxamlNode, parent?: AxamlNode) => {
+      const inTheme = !!parent && /\.ThemeDictionaries$/.test(localName(parent.name));
+      if (inTheme || entry) return;
+      if (localName(n.name) !== 'Style' && getAttr(n, 'x:Key')?.value === key) { entry = n; return; }
+      n.children.forEach((c) => find(c, n));
+    };
+    find(root);
+    if (!entry) return { error: key + ' is not in this file.' };
+  }
+  const type = localName(entry.name).replace(/^x:/, '');
+  if (type === 'SolidColorBrush') {
+    if (!/^(#[0-9a-fA-F]{3,8}|[A-Za-z]+|\{\s*(Dynamic|Static)Resource\s+[A-Za-z_][\w.]*\s*\})$/.test(value)) return { error: value + ' is not a colour such as #2F6FED.' };
+    return { text: applyEdits(text, setAttr(text, entry, 'Color', value)) };
+  }
+  if (TEXT_VALUE.test(type)) {
+    if (type === 'Color' && !/^(#[0-9a-fA-F]{3,8}|[A-Za-z]+)$/.test(value)) return { error: value + ' is not a colour such as #2F6FED.' };
+    if (type === 'Double' && !/^-?(\d+(\.\d+)?|\.\d+)$/.test(value)) return { error: 'Use a number, such as 14.' };
+    if ((type === 'CornerRadius' || type === 'Thickness') && !/^-?[\d.]+([\s,]+-?[\d.]+){0,3}$/.test(value)) return { error: 'Use 1, 2 or 4 numbers, such as 8 or 16,8.' };
+    return { text: applyEdits(text, setText(text, entry, value)) };
+  }
+  return { error: key + ' is a ' + type + '. Edit it in the file.' };
+}
+
 /** The Light and Dark colours of a brush resource, when the file holds both. */
 export function readBrushTones(text: string, key: string): { light?: string; dark?: string } {
   const root = parseAxaml(text).root;

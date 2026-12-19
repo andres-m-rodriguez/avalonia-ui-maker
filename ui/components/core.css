@@ -1,0 +1,38 @@
+/* The component kit's shared tokens. Colors come from the warm look's --w-* tokens in ui/designer.css, which
+ * follow VS Code's light or dark theme. Every state a component has is styled twice: the real pseudo-class and an
+ * is-<state> class, so the gallery can show it without a pointer (core.js, render). */
+body {
+  --uc-h: 30px;
+  --uc-h-sm: 24px;
+  --uc-radius: 8px;
+  --uc-radius-sm: 6px;
+  --uc-gap: 8px;
+  --uc-font: var(--w-sans, system-ui, sans-serif);
+  --uc-mono: var(--w-mono, Consolas, monospace);
+  --uc-ring: 0 0 0 2px var(--w-panel, #262624), 0 0 0 4px var(--ui-accent, #d97757);
+  --uc-ease: .12s cubic-bezier(.2, 0, 0, 1);
+  --uc-danger: var(--w-danger, #f08a92);
+  --uc-danger-tint: var(--w-danger-tint, rgba(229, 72, 77, .18));
+  --uc-success: #8fc98f;
+  --uc-success-tint: rgba(143, 201, 143, .16);
+  --uc-warning: #e6b85c;
+  --uc-warning-tint: rgba(230, 184, 92, .16);
+  --uc-accent-tint: color-mix(in srgb, var(--ui-accent, #d97757) 18%, transparent);
+}
+body.vscode-light, body.vscode-high-contrast-light {
+  --uc-success: #2e6b31;
+  --uc-success-tint: rgba(46, 125, 50, .12);
+  --uc-warning: #7a5000;
+  --uc-warning-tint: rgba(196, 140, 20, .16);
+  --uc-accent-tint: color-mix(in srgb, var(--ui-accent, #d97757) 14%, transparent);
+}
+
+.ui-icon { flex: none; display: block; }
+
+.ui-spinner {
+  width: 14px; height: 14px; flex: none; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent;
+  animation: ui-spin .7s linear infinite;
+}
+@keyframes ui-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ui-spinner { animation-duration: 2s; } }

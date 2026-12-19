@@ -345,6 +345,13 @@ export function stringProperties(src: string, className: string): string[] {
 
 export type TypeKind = 'string' | 'number' | 'bool' | 'collection' | 'other';
 
+/** The value names of a C# enum declared in the text (comments, attributes and = values dropped), or undefined. */
+export function enumValues(text: string, name: string): string[] | undefined {
+  const m = new RegExp('\\benum\\s+' + name + '\\b[^{]*\\{([^}]*)\\}').exec(maskCSharp(text));
+  if (!m) return undefined;
+  return m[1].split(',').map((p) => p.replace(/\[[^\]]*\]/g, '').replace(/=.*$/s, '').trim()).filter((p) => /^[A-Za-z_]\w*$/.test(p));
+}
+
 export interface MemberInfo {
   name: string;
   /** Type as written, without spaces, e.g. "ObservableCollection<Person>". */

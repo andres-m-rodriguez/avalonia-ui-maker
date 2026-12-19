@@ -5,8 +5,10 @@ const { buildWebviewCatalog } = require('../out/axaml/catalog');
 const { parseAxaml } = require('../out/axaml/parser');
 const { toWebviewTree } = require('../out/axaml/model');
 
-const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'designer.js'), 'utf8');
-const PREVIEWS = fs.readFileSync(path.join(__dirname, '..', 'media', 'toolPreviews.js'), 'utf8');
+const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'ui', 'designer.js'), 'utf8');
+const PREVIEWS = fs.readFileSync(path.join(__dirname, '..', 'ui', 'toolPreviews.js'), 'utf8');
+const HOST = fs.readFileSync(path.join(__dirname, '..', 'ui', 'host.js'), 'utf8');
+const KIT = fs.readFileSync(path.join(__dirname, '..', 'out', 'ui', 'kit.js'), 'utf8');
 
 function boot() {
   const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>', { runScripts: 'outside-only', pretendToBeVisual: true });
@@ -14,6 +16,8 @@ function boot() {
   const sent = [];
   let state = null;
   w.acquireVsCodeApi = () => ({ postMessage: (m) => sent.push(m), getState: () => state, setState: (s) => { state = s; } });
+  w.eval(HOST);
+  w.eval(KIT);
   w.eval(PREVIEWS);
   w.eval(SCRIPT);
   const api = {

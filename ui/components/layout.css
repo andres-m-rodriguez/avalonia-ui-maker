@@ -1,0 +1,35 @@
+/* Field, Section and Badge (layout.js). */
+
+/* Field */
+.ui-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ui-field-row { flex-direction: row; align-items: flex-start; gap: 12px; }
+.ui-field-row > .ui-field-label { flex: 0 0 34%; padding-top: 8px; }
+.ui-field-label { color: var(--w-muted); font: 500 12px/1.2 var(--uc-font); }
+.ui-field-req { color: var(--uc-danger); }
+.ui-field-main { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; }
+.ui-field-control > .ui-input, .ui-field-control > .ui-select { width: 100%; }
+.ui-field-note { display: flex; align-items: center; gap: 5px; color: var(--w-faint); font: 12px/1.35 var(--uc-font); }
+.ui-field-note.is-error { color: var(--uc-danger); }
+
+/* Section */
+.ui-section { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-top: 1px solid var(--w-line); }
+.ui-section:first-child { border-top: 0; }
+.ui-section-bar { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.ui-section-head { display: inline-flex; align-items: center; gap: 4px; flex: 1; min-width: 0; margin: 0; padding: 0; border: 0; background: none; color: var(--w-text); font: 600 12px/1.2 var(--uc-font); text-align: left; }
+.ui-section-toggle { cursor: pointer; border-radius: var(--uc-radius-sm); }
+.ui-section-toggle .ui-icon { color: var(--w-muted); transition: transform var(--uc-ease); transform: rotate(90deg); }
+.ui-section.is-collapsed .ui-section-toggle .ui-icon { transform: none; }
+.ui-section-toggle:hover .ui-icon, .ui-section-head.is-hover .ui-icon { color: var(--w-text); }
+.ui-section-toggle:focus-visible, .ui-section-head.is-focus { outline: none; box-shadow: var(--uc-ring); }
+.ui-section-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-section-actions { display: flex; align-items: center; gap: 4px; }
+.ui-section-body { display: flex; flex-direction: column; gap: 10px; color: var(--w-text); font: 13px/1.4 var(--uc-font); }
+.ui-section-desc { margin: 0; color: var(--w-muted); font-size: 12px; }
+
+/* Badge */
+.ui-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font: 500 11px/1 var(--uc-font); white-space: nowrap; }
+.ui-badge-neutral { background: var(--w-raised2); color: var(--w-text); }
+.ui-badge-accent { background: var(--uc-accent-tint); color: var(--w-link); }
+.ui-badge-success { background: var(--uc-success-tint); color: var(--uc-success); }
+.ui-badge-warning { background: var(--uc-warning-tint); color: var(--uc-warning); }
+.ui-badge-danger { background: var(--uc-danger-tint); color: var(--uc-danger); }

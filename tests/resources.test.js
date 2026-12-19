@@ -342,8 +342,46 @@ test('setListItemsBare writes a transparent highlight for each state of ListBox.
   }
   assert.deepStrictEqual(parseAxaml(on.text).errors, [], on.text);
   assert.ok(/Property="Background" Value="Transparent"/.test(on.text));
+  assert.ok(/Selector="ListBox.nav ListBoxItem">\s*<Setter Property="Padding" Value="0" \/>/.test(on.text), 'the theme padding of each item goes too');
+  const kept = setListItemsBare(on.text.replace('<Setter Property="Padding" Value="0" />', '<Setter Property="Padding" Value="0" /><Setter Property="Margin" Value="2" />'), 'ListBox.nav', false);
+  assert.ok(/Selector="ListBox.nav ListBoxItem">\s*<Setter Property="Margin"/.test(kept.text) && !/Property="Padding"/.test(kept.text), 'undo keeps the class own setters');
   const off = setListItemsBare(on.text, 'ListBox.nav', false);
   assert.ok(!/ListBoxItem/.test(off.text), off.text);
   assert.deepStrictEqual(parseAxaml(off.text).errors, [], off.text);
   assert.ok(setListItemsBare(app, 'Button.nav', true).error, 'only a ListBox class');
+});
+
+
+test('setBareLook gives a ComboBox class a template with its popup and items presenter, and takes it away again', () => {
+  const { setBareLook } = require('../out/axaml/resources');
+  const app = '<Application xmlns="https://github.com/avaloniaui"><Application.Styles><FluentTheme /><Style Selector="ComboBox.pick"><Setter Property="Foreground" Value="White" /></Style></Application.Styles></Application>';
+  const on = setBareLook(app, 'ComboBox.pick', true);
+  assert.ok(on.text, on.error);
+  assert.deepStrictEqual(parseAxaml(on.text).errors, [], on.text);
+  assert.match(on.text, /xmlns:x="http:\/\/schemas\.microsoft\.com\/winfx\/2006\/xaml"/, 'x:Static needs the XAML namespace');
+  for (const part of ['Name="PART_Popup"', 'Name="PART_ItemsPresenter"', 'Name="PopupBorder"', 'IsOpen="{TemplateBinding IsDropDownOpen, Mode=TwoWay}"', 'SelectionBoxItem']) assert.ok(on.text.includes(part), part);
+  assert.match(on.text, /<Setter Property="Padding" Value="10,6" \/>/);
+  assert.match(on.text, /<Setter Property="Foreground" Value="White" \/>/, 'its own values stay');
+  const off = setBareLook(on.text, 'ComboBox.pick', false);
+  assert.ok(!/PART_Popup|Value="10,6"/.test(off.text), off.text);
+  assert.match(off.text, /Property="Foreground" Value="White"/);
+});
+
+
+test('a state of items inside a class also sets the colour on the theme part of the item', () => {
+  const { editStyleRule, templatePartsFor } = require('../out/axaml/resources');
+  assert.deepStrictEqual(templatePartsFor('ComboBox.pick ComboBoxItem:selected', 'Background'), ['ComboBox.pick ComboBoxItem:selected /template/ ContentPresenter']);
+  assert.deepStrictEqual(templatePartsFor('ComboBox.pick /template/ Border#PopupBorder', 'Background'), []);
+  const app = '<Application xmlns="https://github.com/avaloniaui"><Application.Styles><FluentTheme /></Application.Styles></Application>';
+  const r = editStyleRule(app, 'ComboBox.pick ComboBoxItem:selected', 'Background', '#334455');
+  assert.ok(r.text, r.error);
+  assert.match(r.text, /Selector="ComboBox\.pick ComboBoxItem:selected"/);
+  assert.match(r.text, /Selector="ComboBox\.pick ComboBoxItem:selected \/template\/ ContentPresenter"[\s\S]*Value="#334455"/);
+});
+
+
+test('two states of an item take the theme part once: ListBoxItem:selected:pointerover', () => {
+  const { templatePartsFor } = require('../out/axaml/resources');
+  assert.deepStrictEqual(templatePartsFor('ListBox.nav ListBoxItem:selected:pointerover', 'Background'), ['ListBox.nav ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter']);
+  assert.deepStrictEqual(templatePartsFor('ListBox.nav ListBoxItem:selected', 'Background'), ['ListBox.nav ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter']);
 });

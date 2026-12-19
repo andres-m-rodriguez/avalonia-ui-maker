@@ -38,8 +38,31 @@ export interface WNode {
   paneChildren?: WNode[]; // the side slot: SplitView.Pane or DrawerPage.Drawer content
   itemTemplateType?: string; // x:DataType of its ItemTemplate's DataTemplate, without the prefix
   itemTemplate?: WNode; // the first element the ItemTemplate's DataTemplate shows, for drawing sample items
+  resourceItems?: { key: string; path: string; items: WNode[] }; // ItemsSource="{StaticResource K}": the items of that list resource in this file
   designData?: DesignObject; // the sample data of its Design.DataContext, used by the designer only
   gradients?: Record<string, Gradient>; // brushes written as property elements, such as <Border.Background>
+  tracks?: GridTracks; // a Grid's columns and rows, each with its size and limits
+}
+
+/** One column or row of a Grid: its size (Auto, *, 2*, 120) and its MinWidth/MaxWidth (MinHeight/MaxHeight for a row). */
+export interface GridTrack { size: string; min?: string; max?: string }
+export interface GridTracks { ColumnDefinitions: GridTrack[]; RowDefinitions: GridTrack[] }
+
+/** The columns or rows of a Grid, from the short attribute ("*,Auto") or the <Grid.ColumnDefinitions> element. */
+export function gridTracks(node: AxamlNode, prop: 'RowDefinitions' | 'ColumnDefinitions'): GridTrack[] {
+  const attr = node.attrs.find((a) => a.name === prop);
+  if (attr) return attr.value.split(',').map((x) => x.trim()).filter(Boolean).map((size) => ({ size }));
+  const holder = node.children.find((c) => localName(c.name) === `${localName(node.name)}.${prop}`);
+  if (!holder) return [];
+  const dim = prop === 'RowDefinitions' ? 'Height' : 'Width';
+  return holder.children.map((d) => {
+    const get = (n: string) => d.attrs.find((a) => a.name === n)?.value;
+    const t: GridTrack = { size: get(dim) ?? '*' };
+    const min = get('Min' + dim), max = get('Max' + dim);
+    if (min !== undefined) t.min = min;
+    if (max !== undefined) t.max = max;
+    return t;
+  });
 }
 
 /** A sample object written in XAML: its class, property values, and lists of sample objects. */
@@ -120,6 +143,20 @@ function setTopBarResource(text: string, node: AxamlNode, value: string | null):
   return insertChild(text, node, holder, 0);
 }
 
+/** The element with this x:Key in the file of node (a list resource, such as <generic:List x:Key="Items">), outside styles. */
+function keyedListIn(node: AxamlNode, key: string): AxamlNode | undefined {
+  let root = node;
+  while (root.parent) root = root.parent;
+  let found: AxamlNode | undefined;
+  const walk = (n: AxamlNode) => {
+    if (found || localName(n.name) === 'Style') return;
+    if (getAttr(n, 'x:Key')?.value === key) { found = n; return; }
+    n.children.forEach(walk);
+  };
+  walk(root);
+  return found;
+}
+
 export function toWebviewTree(node: AxamlNode): WNode {
   const attrs: Record<string, string> = {};
   for (const a of node.attrs) attrs[a.name] = a.value;
@@ -129,7 +166,9 @@ export function toWebviewTree(node: AxamlNode): WNode {
     if (topBar !== undefined) attrs[TOP_BAR_PROP] = topBar;
   }
   const locked: string[] = [];
+  let tracks: GridTracks | undefined;
   if (localName(node.name) === 'Grid') {
+    tracks = { ColumnDefinitions: gridTracks(node, 'ColumnDefinitions'), RowDefinitions: gridTracks(node, 'RowDefinitions') };
     for (const p of ['RowDefinitions', 'ColumnDefinitions'] as const) {
       const v = defsFromPropertyElement(node, p);
       if (v !== undefined && attrs[p] === undefined) {
@@ -158,6 +197,7 @@ export function toWebviewTree(node: AxamlNode): WNode {
     hasPropElements: node.children.some(isPropertyElement),
     propElements: node.children.filter(isPropertyElement).map((c) => localName(c.name).split('.')[1] ?? ''),
   };
+  if (tracks && (tracks.ColumnDefinitions.length || tracks.RowDefinitions.length)) out.tracks = tracks;
   for (const c of node.children) {
     if (!isPropertyElement(c)) continue;
     const prop = localName(c.name).split('.')[1];
@@ -173,6 +213,9 @@ export function toWebviewTree(node: AxamlNode): WNode {
   if (dtType) out.itemTemplateType = dtType.slice(dtType.indexOf(':') + 1);
   const tplFirst = dtEl ? dtEl.children.find((c) => !isPropertyElement(c)) : undefined;
   if (tplFirst) out.itemTemplate = toWebviewTree(tplFirst);
+  const resKey = /^\{\s*StaticResource\s+(?:ResourceKey=)?([\w.-]+)\s*\}$/.exec(attrs.ItemsSource ?? '');
+  const resList = resKey ? keyedListIn(node, resKey[1]) : undefined;
+  if (resKey && resList) out.resourceItems = { key: resKey[1], path: pathToString(nodePath(resList)), items: resList.children.filter((c) => !isPropertyElement(c)).map(toWebviewTree) };
   const ddEl = node.children.find((c) => isPropertyElement(c) && /^(?:[\w.]+:)?Design\.DataContext$/.test(c.name));
   const ddObjs = ddEl ? ddEl.children.filter((c) => !isPropertyElement(c)) : [];
   if (ddObjs.length) {
