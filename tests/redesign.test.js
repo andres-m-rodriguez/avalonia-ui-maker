@@ -68,12 +68,19 @@ test('/ puts the cursor in Find a control, but not while typing in a field', () 
   assert.strictEqual(h.document.activeElement, pg);
 });
 
-test('View code is in the right-click menu of the page', () => {
+test('Go to code is in the right-click menu of the page and of every control, and F12 goes there too', () => {
   const h = boot();
-  h.doc('<Window x:Class="A.W"><Grid /></Window>');
-  h.$('.win').dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
-  const item = h.$$('#ctxmenu .ctx-item').find((e) => e.firstChild.textContent === 'View code');
-  assert.ok(item);
-  item.click();
-  assert.ok(h.last('openCode'));
+  h.doc('<Window x:Class="A.W"><Grid><Button Content="Save" /></Grid></Window>');
+  const menu = (target) => { target.dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 })); return h.$$('#ctxmenu .ctx-item').find((e) => e.firstChild.textContent === 'Go to code'); };
+  const page = menu(h.$('.win'));
+  assert.ok(page, 'on the page');
+  page.click();
+  assert.strictEqual(JSON.stringify(h.last('goToCode')), JSON.stringify({ type: 'goToCode', path: '' }));
+  const btn = menu(h.$('.t-Button'));
+  assert.ok(btn, 'on a control');
+  btn.click();
+  assert.strictEqual(JSON.stringify(h.last('goToCode')), JSON.stringify({ type: 'goToCode', path: '0.0' }));
+  h.d.setSelection(['0']);
+  h.document.body.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'F12', bubbles: true }));
+  assert.strictEqual(JSON.stringify(h.last('goToCode')), JSON.stringify({ type: 'goToCode', path: '0' }));
 });

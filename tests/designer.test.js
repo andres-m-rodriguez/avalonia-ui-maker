@@ -4968,3 +4968,147 @@ test('after a column is removed the list is drawn again from the new Grid, and T
   h.$('#props-body .pg-row[data-prop="ColumnDefinitions"] .gt-mode-b[data-mode="list"]').click();
   assert.strictEqual(rows().length, 1);
 });
+
+test('New styled class cards show the same drawing as the toolbox tile, and the control itself when there is none', () => {
+  const h = boot();
+  h.doc('<Window><Grid/></Window>');
+  const tool = (t) => h.$('#toolbox-list .tb-item[data-tag="' + t + '"]');
+  tool('Button').dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  h.$('#tool-peek .tp-style').click();
+  const card = (t) => h.$('.new-class-dialog .nc-card[data-type="' + t + '"]');
+  for (const t of ['Button', 'TextBox', 'CheckBox']) {
+    const drawing = card(t).querySelector('.nc-thumb.nc-thumb-tool .tb-prev');
+    assert.ok(drawing, t + ' uses the toolbox drawing');
+    assert.strictEqual(drawing.innerHTML, tool(t).querySelector('.tb-prev').innerHTML, t + ' is drawn as on its tile');
+    assert.ok(/theme-pane-(light|dark)/.test(card(t).querySelector('.nc-thumb').className), t + ' card has a theme');
+  }
+  // a control with no toolbox drawing is drawn live
+  const live = [...h.$$('.new-class-dialog .nc-card')].find((c) => !h.window.TOOL_PREVIEWS[c.dataset.type]);
+  assert.ok(live, 'some control has no toolbox drawing');
+  assert.ok(!live.querySelector('.nc-thumb-tool') && live.querySelector('.nc-thumb'), live.dataset.type + ' is drawn live');
+});
+
+test('the New styled class cards follow the VS Code theme, not the canvas theme', () => {
+  for (const [bodyClass, pane] of [['vscode-dark', 'theme-pane-dark'], ['vscode-light', 'theme-pane-light'], ['vscode-high-contrast', 'theme-pane-dark']]) {
+    const h = boot();
+    h.document.body.classList.add(bodyClass);
+    h.doc('<Window><Grid/></Window>');
+    const tool = (t) => h.$('#toolbox-list .tb-item[data-tag="' + t + '"]');
+    tool('Button').dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    h.$('#tool-peek .tp-style').click();
+    const thumb = h.$('.new-class-dialog .nc-card[data-type="Button"] .nc-thumb');
+    assert.ok(thumb.classList.contains(pane), bodyClass + ' gives ' + pane + ', got ' + thumb.className);
+  }
+});
+
+test('New resource has one Style class tile and no Control style; every control of a type is the checkbox in the next step', () => {
+  const h = boot();
+  h.doc('<Window><Grid/></Window>');
+  h.$('#rail .rail-btn[data-side="resources"]').click();
+  Array.from(h.$$('#side-res button')).find((b) => b.textContent === '+ Resource').click();
+  const kinds = h.$$('.res-dialog .rd-kind').map((b) => b.dataset.kind);
+  assert.ok(kinds.length, 'the New resource dialog is open');
+  assert.ok(kinds.includes('styleClass'), 'Style class is offered');
+  assert.ok(!kinds.includes('styleType'), 'Control style is gone');
+  h.$('.res-dialog .rd-kind[data-kind="styleClass"]').click();
+  assert.ok(h.$('.new-class-dialog'), 'Style class opens the New styled class step');
+});
+
+test('in the color menu a resource with a light and a dark tone shows half and half, others one color', () => {
+  const h = boot();
+  h.doc('<Window><Border Background="#2F6FED"/></Window>');
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'resources', items: [
+    { key: 'Surface', kind: 'brush', value: '#FFFFFF', source: 'App.axaml', themes: { Light: { value: '#FFFFFF' }, Dark: { value: '#202020' } } },
+    { key: 'Accent', kind: 'brush', value: '#D97757', source: 'App.axaml' },
+  ] } }));
+  h.d.setSelection(['0']);
+  h.$('#props-body .pg-row[data-prop="Background"] .cm-trigger').click();
+  const sw = (k) => h.$$('.cm-pop .cm-item').find((b) => b.dataset.value === '{DynamicResource ' + k + '}').querySelector('.cm-sw').style.background;
+  const split = sw('Surface');
+  assert.ok(/linear-gradient\(135deg/.test(split), 'split: ' + split);
+  assert.ok(/(#fff|255, 255, 255)/i.test(split) && /(#202020|32, 32, 32)/i.test(split), 'both tones: ' + split);
+  assert.ok(!/gradient/.test(sw('Accent')), 'one tone stays one color: ' + sw('Accent'));
+  // the property button shows the chosen resource split too
+  h.$$('.cm-pop .cm-item').find((b) => b.dataset.value === '{DynamicResource Surface}').click();
+});
+
+test('after Enter commits a property the keyboard stays in that box, even when the rows are drawn again', () => {
+  const h = boot();
+  h.doc('<Window><Border/></Window>');
+  h.d.setSelection(['0']);
+  const box = () => h.$('#props-body .pg-row[data-prop="Width"] input');
+  const inp = box();
+  inp.focus();
+  inp.value = '120';
+  inp.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  inp.dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  // the host answers with the edited file: Width is now set, so the panel is built again
+  h.doc('<Window><Border Width="120"/></Window>');
+  const now = box();
+  assert.ok(now, 'Width row is there');
+  assert.equal(h.document.activeElement, now, 'focus is in the Width box');
+  assert.equal(now.value, '120');
+});
+
+test('the Bindings tab follows an inner data context and sets one with x:DataType', () => {
+  const h = boot();
+  h.doc('<Window><StackPanel DataContext="{Binding Selected}" x:DataType="local:Person"><TextBlock/></StackPanel><Border><TextBlock/></Border></Window>');
+  const person = { className: 'Person', source: 'x:DataType', context: 'Selected', dataType: 'local:Person', props: ['Name'], members: [{ name: 'Name', type: 'string', kind: 'string' }, { name: 'Age', type: 'int', kind: 'number' }], types: {} };
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'bindables', info: {
+    className: 'MainWindow', source: 'code-behind', props: ['Title2'], types: {},
+    members: [{ name: 'Title2', type: 'string', kind: 'string' }, { name: 'Selected', type: 'Person?', kind: 'other' }, { name: 'Count', type: 'int', kind: 'number' }],
+    scopes: { 0: person },
+  } } }));
+  h.$$('.ptab').find((b) => b.dataset.tab === 'bindings').click();
+  const options = () => [...h.$$('.bd-row[data-prop="Text"] option')].map((o) => o.value).filter(Boolean);
+  // inside the StackPanel: the Person members
+  h.d.setSelection(['0.0']);
+  assert.ok(h.$('.bd-source').textContent.includes('Person (DataContext Selected)'), h.$('.bd-source').textContent);
+  assert.ok(options().includes('Name') && !options().includes('Title2'), options().join());
+  // outside it: the window's
+  h.d.setSelection(['1.0']);
+  assert.ok(options().includes('Title2') && !options().includes('Name'));
+  // the StackPanel itself: its data context box picks from the window's class properties only
+  h.d.setSelection(['0']);
+  const pick = h.$('.bd-context-pick');
+  assert.ok(pick, 'data context box');
+  eq([...pick.options].map((o) => o.value), ['', 'Selected']);
+  assert.strictEqual(pick.value, 'Selected');
+  assert.ok(!h.$('.bd-row[data-prop="DataContext"]'), 'no plain DataContext row next to the box');
+  // the Border sets one
+  h.d.setSelection(['1']);
+  h.$('.bd-context-pick').value = 'Selected';
+  h.$('.bd-context-pick').dispatchEvent(new h.window.Event('change', { bubbles: true }));
+  eq(h.last('setDataContext'), { type: 'setDataContext', path: '1', member: 'Selected' });
+  // the root has no box: its data is the view's
+  h.d.setSelection(['']);
+  assert.ok(!h.$('.bd-context-pick'));
+});
+
+test('a DataContext binding with no x:DataType offers to add it', () => {
+  const h = boot();
+  h.doc('<Window><StackPanel DataContext="{Binding Selected}"><TextBlock/></StackPanel></Window>');
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'bindables', info: {
+    className: 'MainWindow', source: 'code-behind', props: [], types: {},
+    members: [{ name: 'Selected', type: 'Person?', kind: 'other' }],
+    scopes: { 0: { className: 'Person', source: 'DataContext', context: 'Selected', props: [], members: [{ name: 'Name', type: 'string', kind: 'string' }], types: {} } },
+  } } }));
+  h.$$('.ptab').find((b) => b.dataset.tab === 'bindings').click();
+  h.d.setSelection(['0']);
+  const add = h.$$('.bd-context button').find((b) => b.textContent === 'Add x:DataType');
+  assert.ok(add, 'Add x:DataType button');
+  add.click();
+  eq(h.last('setDataContext'), { type: 'setDataContext', path: '0', member: 'Selected' });
+});
+
+test('the data context box leaves out .NET value types such as Guid and DateTime', () => {
+  const h = boot();
+  h.doc('<Window><StackPanel/></Window>');
+  h.window.dispatchEvent(new h.window.MessageEvent('message', { data: { type: 'bindables', info: {
+    className: 'Vm', source: 'x:DataType', props: [], types: {},
+    members: [{ name: 'Id', type: 'Guid', kind: 'other' }, { name: 'At', type: 'DateTime?', kind: 'other' }, { name: 'Owner', type: 'Person', kind: 'other' }],
+  } } }));
+  h.$$('.ptab').find((b) => b.dataset.tab === 'bindings').click();
+  h.d.setSelection(['0']);
+  eq([...h.$('.bd-context-pick').options].map((o) => o.value), ['', 'Owner']);
+});

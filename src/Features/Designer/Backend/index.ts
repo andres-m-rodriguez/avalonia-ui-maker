@@ -9,9 +9,9 @@ import { Op, OpResult, applyOp, resolveHint, toWebviewTree } from '../../../axam
 import { AxamlNode, getAttr, localName, nodeAtPath, nodePath, parseAxaml, pathFromString, pathToString } from '../../../axaml/parser';
 import { readSizeRules } from '../../../axaml/responsive';
 import type { Ctx } from '../../Common/Backend/context';
-import type { Handlers } from '../../Common/Backend/handlers';
 import { findTemplateNode, staleTemplate } from '../../Common/Bindings/bindables';
-import type { DocMessage } from '../../Common/Protocol/messages';
+import type { ShellToBackend } from '../../Common/Protocol/backend';
+import type { DocMessage, UiToHost } from '../../Common/Protocol/messages';
 import { bindStyledProperty, makeBindingWork } from '../../CodeBehind/Backend';
 import { componentFor } from '../../Components/Backend';
 
@@ -141,63 +141,85 @@ function isInside(ancestor: AxamlNode, node: AxamlNode): boolean {
   return false;
 }
 
-export const designerHandlers: Handlers = {
-  ops(cx, msg) {
-    const sel = applyOps(cx, Array.isArray(msg.ops) ? msg.ops : [], msg);
-    for (const name of new Set([...(msg.bind ? [msg.bind] : []), ...(msg.binds ?? [])])) {
-      // a property the view registers itself (StyledProperty) is bound through the view's name, not DataContext
-      if (!cx.session.template && bindStyledProperty(cx, name)) continue;
-      makeBindingWork(cx, name);
-    }
-    if (sel !== undefined) cx.select(sel);
-  },
+/**
+ * The line and column (both from 0) where the element at path starts in the text, on its tag name, or null when
+ * the path is no longer in the file.
+ */
+export function elementPosition(text: string, p: string): { line: number; column: number } | null {
+  const root = parseAxaml(text).root;
+  const node = root ? nodeAtPath(root, pathFromString(p)) : null;
+  if (!node) return null;
+  const at = node.nameStart > node.start ? node.nameStart : node.start;
+  const before = text.slice(0, at);
+  const line = before.split('\n').length - 1;
+  return { line, column: at - (before.lastIndexOf('\n') + 1) };
+}
 
-  copy(cx, msg) {
-    const text = cx.text();
-    const parsed = parseAxaml(text);
-    if (!parsed.root) return;
-    const nodes = (msg.paths ?? []).map((p) => nodeAtPath(parsed.root, pathFromString(p))).filter((n): n is AxamlNode => !!n && !!n.parent);
-    const top = nodes.filter((n) => !nodes.some((o) => o !== n && isInside(o, n)));
-    if (!top.length) return;
-    cx.clipboard(top.map((n) => nodeSnippet(text, n)).join('\n'));
-    if (msg.cut) {
-      const res = applyOp(text, parsed, { type: 'remove', paths: top.map((n) => pathToString(nodePath(n))) });
-      cx.edit(res.edits);
-      cx.post({ type: 'selectPath', paths: [] });
-    }
-  },
+/** Go to code: opens the AXAML with the cursor on the element's tag. */
+export function goToCode(cx: Ctx, msg: UiToHost['goToCode']): void {
+  const pos = elementPosition(cx.text(), String(msg.path ?? ''));
+  if (!pos) { cx.toast('That control is no longer in the file.'); return; }
+  cx.openText(cx.file, pos.line, pos.column);
+}
 
-  pasteText(cx, msg) {
-    const clip = msg.text.trim();
-    if (!clip.startsWith('<')) {
-      cx.toast('The clipboard does not contain AXAML controls.');
-      return;
-    }
-    const wrappedText = `<__paste__>${clip}</__paste__>`;
-    const wrapped = parseAxaml(wrappedText);
-    if (!wrapped.root || wrapped.errors.length || wrapped.root.children.length === 0) {
-      cx.toast('The clipboard does not contain valid AXAML controls.');
-      return;
-    }
-    const text = cx.text();
-    const parsed = parseAxaml(text);
-    if (!parsed.root) return;
-    const parent = nodeAtPath(parsed.root, pathFromString(msg.parent));
-    if (!parent) return;
-    const used = collectNames(parsed.root);
-    const snippets = wrapped.root.children.map((c) => uniquifyNames(nodeSnippet(wrappedText, c), used));
-    // one insertion of all snippets keeps their order and works for self-closing parents too
-    const index = msg.index;
-    const at = index !== undefined && index < parent.children.length ? index : undefined;
-    if (!cx.edit(insertChild(text, parent, snippets.join('\n'), at))) {
-      cx.toast('Could not paste here.');
-      return;
-    }
-    const p = nodeAtPath(parseAxaml(cx.text()).root, pathFromString(msg.parent));
-    if (!p) return;
-    const ctrl = p.children.filter((c) => !localName(c.name).includes('.'));
-    const start = index !== undefined ? Math.min(index, Math.max(0, ctrl.length - snippets.length)) : Math.max(0, ctrl.length - snippets.length);
-    const sel = ctrl.slice(start, start + snippets.length).map((c) => pathToString(nodePath(c)));
-    if (sel.length) cx.select(sel.join('|'));
-  },
-};
+/** The edits of the canvas, and the bindings that make newly bound properties work. */
+export function runOps(cx: Ctx, msg: UiToHost['ops']): void {
+  const sel = applyOps(cx, Array.isArray(msg.ops) ? msg.ops : [], msg);
+  for (const name of new Set([...(msg.bind ? [msg.bind] : []), ...(msg.binds ?? [])])) {
+    // a property the view registers itself (StyledProperty) is bound through the view's name, not DataContext
+    if (!cx.session.template && bindStyledProperty(cx, name)) continue;
+    makeBindingWork(cx, name);
+  }
+  if (sel !== undefined) cx.select(sel);
+}
+
+/** Copies (or cuts) the controls to the clipboard. True when they were cut, so the UI drops its selection. */
+export function copyControls(cx: Ctx, msg: UiToHost['copy']): boolean {
+  const text = cx.text();
+  const parsed = parseAxaml(text);
+  if (!parsed.root) return false;
+  const nodes = (msg.paths ?? []).map((p) => nodeAtPath(parsed.root, pathFromString(p))).filter((n): n is AxamlNode => !!n && !!n.parent);
+  const top = nodes.filter((n) => !nodes.some((o) => o !== n && isInside(o, n)));
+  if (!top.length) return false;
+  cx.clipboard(top.map((n) => nodeSnippet(text, n)).join('\n'));
+  if (!msg.cut) return false;
+  const res = applyOp(text, parsed, { type: 'remove', paths: top.map((n) => pathToString(nodePath(n))) });
+  cx.edit(res.edits);
+  return true;
+}
+
+/** Pastes the clipboard's controls into a parent. */
+export function pasteText(cx: Ctx, msg: ShellToBackend['pasteText']): void {
+  const clip = msg.text.trim();
+  if (!clip.startsWith('<')) {
+    cx.toast('The clipboard does not contain AXAML controls.');
+    return;
+  }
+  const wrappedText = `<__paste__>${clip}</__paste__>`;
+  const wrapped = parseAxaml(wrappedText);
+  if (!wrapped.root || wrapped.errors.length || wrapped.root.children.length === 0) {
+    cx.toast('The clipboard does not contain valid AXAML controls.');
+    return;
+  }
+  const text = cx.text();
+  const parsed = parseAxaml(text);
+  if (!parsed.root) return;
+  const parent = nodeAtPath(parsed.root, pathFromString(msg.parent));
+  if (!parent) return;
+  const used = collectNames(parsed.root);
+  const snippets = wrapped.root.children.map((c) => uniquifyNames(nodeSnippet(wrappedText, c), used));
+  // one insertion of all snippets keeps their order and works for self-closing parents too
+  const index = msg.index;
+  const at = index !== undefined && index < parent.children.length ? index : undefined;
+  if (!cx.edit(insertChild(text, parent, snippets.join('\n'), at))) {
+    cx.toast('Could not paste here.');
+    return;
+  }
+  const p = nodeAtPath(parseAxaml(cx.text()).root, pathFromString(msg.parent));
+  if (!p) return;
+  const ctrl = p.children.filter((c) => !localName(c.name).includes('.'));
+  const start = index !== undefined ? Math.min(index, Math.max(0, ctrl.length - snippets.length)) : Math.max(0, ctrl.length - snippets.length);
+  const sel = ctrl.slice(start, start + snippets.length).map((c) => pathToString(nodePath(c)));
+  if (sel.length) cx.select(sel.join('|'));
+}
+

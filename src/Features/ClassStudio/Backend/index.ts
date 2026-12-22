@@ -2,6 +2,7 @@
  * The class studio, backend side: style rules of a class and its states (setters, transitions, animations, the bare
  * look), moving a control's values into a class, deleting a class, and new control classes in C#.
  */
+import { cleanFolder } from '../../Common/Backend/handlers';
 import * as path from 'path';
 import { setClassTransitions, setRuleAnimation } from '../../../axaml/classStudio';
 import { namespaceOf } from '../../../axaml/codeBehind';
@@ -11,9 +12,11 @@ import { AxamlNode, getAttr, localName, nodeAtPath, parseAxaml, pathFromString }
 import { editStyleRule, removeStyleClass as removeClassRules, removeStyleRule, setBareLook, setListItemsBare, setManySetters } from '../../../axaml/resources';
 import { folderNamespace, folderProblem } from '../../../folders';
 import type { Ctx } from '../../Common/Backend/context';
-import { Handlers, cleanFolder } from '../../Common/Backend/handlers';
 import { rootNamespace } from '../../Common/Project/views';
 import type { UiToHost } from '../../Common/Protocol/messages';
+import { done, rejected } from '../../../protocols/common';
+import type { ApiEffect, Done, NeedsConfirm, Rejected } from '../../../protocols/common';
+import type { RenameClassResult } from '../../../protocols/styles';
 import { applyOps } from '../../Designer/Backend';
 import { addResources, resourcesFor } from '../../Resources/Backend';
 import { listFiles } from '../../Common/Project/projectFiles';
@@ -23,11 +26,11 @@ import { CLASS_PATTERN, classUsedByOthers, countClassRules, renameClassInAxaml, 
  * Sets, changes or removes one setter of a style rule (or several, or the whole rule, its transitions, animation or
  * bare look), in the file the rule came from. The selector can be a state rule, such as Button.primary:pointerover.
  */
-export function editStyle(cx: Ctx, msg: UiToHost['editStyle']): boolean {
-  if (!cx.csproj()) return false;
+export function styleEdit(cx: Ctx, msg: UiToHost['editStyle']): Refusal | undefined {
+  if (!cx.csproj()) return {};
   const source = String(msg.source ?? 'App.axaml');
   const file = cx.projectFile(source);
-  if (!file) { cx.toast('Cannot find ' + source + ' in the project.'); return false; }
+  if (!file) return { message: 'Cannot find ' + source + ' in the project.' };
   const original = cx.text(file);
   const selector = String(msg.selector ?? '');
   // a component's state rule names the component with its prefix, which must be declared
@@ -45,25 +48,40 @@ export function editStyle(cx: Ctx, msg: UiToHost['editStyle']): boolean {
     : Array.isArray(msg.setters)
     ? setManySetters(text, selector, msg.setters)
     : editStyleRule(text, selector, String(msg.property ?? ''), msg.value === null ? '' : String(msg.value ?? ''));
-  if (res.error !== undefined || res.text === undefined) { cx.toast(res.error ?? 'Could not change the style.'); return false; }
-  if (res.text === original) return true;
+  if (res.error !== undefined || res.text === undefined) return { message: res.error ?? 'Could not change the style.' };
+  if (res.text === original) return undefined;
   cx.replace(res.text, file);
   cx.refresh('resources');
-  return true;
+  return undefined;
+}
+
+/** A request the backend turned down: nothing changed, and the message (when there is one) tells the person why. */
+export interface Refusal { message?: string }
+
+/** styleEdit for code that goes on with other work: a refusal is shown as a toast, and false says it happened. */
+export function editStyle(cx: Ctx, msg: UiToHost['editStyle']): boolean {
+  const r = styleEdit(cx, msg);
+  if (r?.message) cx.toast(r.message);
+  return !r;
+}
+
+/** The protocol's editStyle. */
+export function editStyleResult(cx: Ctx, msg: UiToHost['editStyle']): Done | Rejected {
+  const r = styleEdit(cx, msg);
+  return r?.message ? rejected(r.message) : done(...(cx.out as ApiEffect[]));
 }
 
 /**
  * Deletes a whole style class: its rule, its state rules and their template part rules, in every project file that
  * holds them (sources, defaulting to App.axaml). With confirm it asks first.
  */
-export function removeStyleClass(cx: Ctx, msg: UiToHost['removeStyleClass']): boolean {
+export function removeStyleClass(cx: Ctx, msg: UiToHost['removeStyleClass']): Done | Rejected | NeedsConfirm {
   const base = String(msg.base ?? '').trim();
-  if (!/^(?:[A-Za-z_][\w]*)?(?:\.[A-Za-z_][\w-]*)?$/.test(base) || !base) { cx.toast('That is not a style class.'); return false; }
-  if (!cx.csproj()) { cx.toast('No project found for this view.'); return false; }
+  if (!/^(?:[A-Za-z_][\w]*)?(?:\.[A-Za-z_][\w-]*)?$/.test(base) || !base) return rejected('That is not a style class.');
+  if (!cx.csproj()) return rejected('No project found for this view.');
   const sources = [...new Set((Array.isArray(msg.sources) && msg.sources.length ? msg.sources : ['App.axaml']).map(String))];
   if (msg.confirm) {
-    cx.confirm('Delete the class ' + base + '?', 'Its rule and all its states are removed from ' + sources.join(', ') + '. Controls keep the class name but lose its look.', 'Delete', { type: 'removeStyleClass', base, sources, confirm: false });
-    return false;
+    return { kind: 'needsConfirm', message: 'Delete the class ' + base + '?', detail: 'Its rule and all its states are removed from ' + sources.join(', ') + '. Controls keep the class name but lose its look.', button: 'Delete', resend: { base, sources, confirm: false } };
   }
   let removed = 0;
   for (const source of sources) {
@@ -78,7 +96,7 @@ export function removeStyleClass(cx: Ctx, msg: UiToHost['removeStyleClass']): bo
   }
   cx.refresh('resources');
   cx.toast(removed ? 'Deleted ' + base + ' (' + removed + (removed === 1 ? ' rule' : ' rules') + ').' : 'No rules of ' + base + ' were found.');
-  return removed > 0;
+  return done(...(cx.out as ApiEffect[]));
 }
 
 /** Where a control is after a Styles block was added before it: the same path, or one further when it shifted. */
@@ -98,14 +116,14 @@ function findMovedNode(root: AxamlNode, was: AxamlNode, wasPath: string): string
  * (in the file that holds it, else App.axaml) and then removed from the control, so every control with the class
  * gets it.
  */
-export function moveToClass(cx: Ctx, msg: UiToHost['moveToClass']): boolean {
+export function moveToClass(cx: Ctx, msg: UiToHost['moveToClass']): Done | Rejected {
   const cls = String(msg.cls ?? '');
   const nodePathStr = String(msg.path ?? '');
   const props = Array.isArray(msg.props) ? msg.props.map(String) : [];
-  if (!/^[A-Za-z_][\w-]*$/.test(cls) || !props.length) return false;
+  if (!/^[A-Za-z_][\w-]*$/.test(cls) || !props.length) return done();
   const root = parseAxaml(cx.text()).root;
   const node = root ? nodeAtPath(root, pathFromString(nodePathStr)) : null;
-  if (!node) { cx.toast('That control is no longer in the file.'); return false; }
+  if (!node) return rejected('That control is no longer in the file.');
   const selector = localName(node.name) + '.' + cls;
   const values: Record<string, string> = {};
   for (const property of props) {
@@ -113,7 +131,7 @@ export function moveToClass(cx: Ctx, msg: UiToHost['moveToClass']): boolean {
     if (value !== undefined && value !== '') values[property] = value;
   }
   const names = Object.keys(values);
-  if (!names.length) return false;
+  if (!names.length) return done();
   // the file the class editor writes to: a component's own class stays in the component, an app class in the file
   // of its rules (App.axaml when it has none)
   const given = typeof msg.source === 'string' && msg.source ? msg.source : '';
@@ -135,9 +153,9 @@ export function moveToClass(cx: Ctx, msg: UiToHost['moveToClass']): boolean {
     const back = root2 ? findMovedNode(root2, node, nodePathStr) : null;
     if (back) applyOps(cx, [{ type: 'setProps', paths: [back], changes: failed }]);
   }
-  if (!moved.length) return false;
+  if (!moved.length) return done(...(cx.out as ApiEffect[]));
   cx.toast('Moved ' + moved.join(', ') + ' into ' + selector + (source === 'App.axaml' ? '' : ' in ' + path.basename(source)) + '.');
-  return true;
+  return done(...(cx.out as ApiEffect[]));
 }
 
 /**
@@ -174,19 +192,19 @@ export function addControlClass(cx: Ctx, msg: UiToHost['addControlClass']): bool
  * own class) only reaches those views. C# that adds or tests the class by name follows when no other type uses it.
  * With no new name it asks for one first.
  */
-export function renameClass(cx: Ctx, msg: UiToHost['renameClass']): boolean {
+export function renameClass(cx: Ctx, msg: UiToHost['renameClass']): RenameClassResult {
   const type = String(msg.control ?? '');
   const from = String(msg.cls ?? '').trim();
   const label = (c: string) => (type || '') + '.' + c;
-  if (!CLASS_PATTERN.test(from) || (type && !/^[A-Za-z_]\w*$/.test(type))) { cx.toast('That is not a style class.'); return false; }
+  if (!CLASS_PATTERN.test(from) || (type && !/^[A-Za-z_]\w*$/.test(type))) return { kind: 'notAClass', message: 'That is not a style class.' };
   const csproj = cx.csproj();
-  if (!csproj) { cx.toast('No project found for this view.'); return false; }
+  if (!csproj) return { kind: 'noProject', message: 'No project found for this view.' };
   const dir = path.dirname(csproj);
   const all = listFiles(dir, (n) => n.toLowerCase().endsWith('.axaml'));
   const texts = new Map<string, string>();
   for (const f of all) { const t = cx.read(f); if (t !== undefined) texts.set(f, t); }
   const ruleFiles = [...texts].filter(([, t]) => countClassRules(t, type, from) > 0).map(([f]) => f);
-  if (!ruleFiles.length) { cx.toast('No rules of ' + label(from) + ' were found.'); return false; }
+  if (!ruleFiles.length) return { kind: 'notFound', message: 'No rules of ' + label(from) + ' were found.' };
   const isDictionary = (t: string) => { const r = parseAxaml(t).root; return !!r && ['ResourceDictionary', 'Styles', 'Application'].includes(localName(r.name)); };
   const projectWide = ruleFiles.some((f) => isDictionary(texts.get(f)!));
   const scope = projectWide ? [...texts.keys()] : ruleFiles;
@@ -198,7 +216,8 @@ export function renameClass(cx: Ctx, msg: UiToHost['renameClass']): boolean {
       const m = r.kind === 'style' ? /^([A-Za-z_]\w*)?\.([A-Za-z_][\w-]*)/.exec(r.key) : null;
       if (m && (m[1] ?? '') === type && m[2] !== from) others.add(m[2]);
     }
-    cx.prompt({
+    return {
+      kind: 'needsInput',
       title: 'Rename ' + label(from),
       prompt: 'New name for the class. Its rules, their states, and the controls that have it are renamed too.',
       value: from,
@@ -207,14 +226,12 @@ export function renameClass(cx: Ctx, msg: UiToHost['renameClass']): boolean {
       taken: [...others],
       takenMessage: 'is already a class of ' + (type || 'every control') + '.',
       field: 'to',
-      then: { type: 'renameClass', control: type, cls: from },
-    });
-    return false;
+    };
   }
   const to = String(msg.to).trim();
-  if (to === from) return false;
-  if (!CLASS_PATTERN.test(to)) { cx.toast('"' + to + '" is not a class name. Use letters, digits, hyphens and underscores, such as primary.'); return false; }
-  if (taken(to)) { cx.toast(label(to) + ' already exists. Pick another name.'); return false; }
+  if (to === from) return { kind: 'unchanged' };
+  if (!CLASS_PATTERN.test(to)) return { kind: 'invalidName', message: '"' + to + '" is not a class name. Use letters, digits, hyphens and underscores, such as primary.' };
+  if (taken(to)) return { kind: 'taken', message: label(to) + ' already exists. Pick another name.' };
 
   let rules = 0;
   let controls = 0;
@@ -238,26 +255,6 @@ export function renameClass(cx: Ctx, msg: UiToHost['renameClass']): boolean {
   cx.refresh('resources');
   const parts = [rules + (rules === 1 ? ' rule' : ' rules'), ...(controls ? [controls + (controls === 1 ? ' control' : ' controls')] : []), ...(code ? [code + ' in code'] : [])];
   cx.toast('Renamed ' + label(from) + ' to ' + label(to) + ': ' + parts.join(', ') + (files.size > 1 ? ' in ' + files.size + ' files' : '') + '.' + (shared ? ' Other controls also use ' + from + ', so they and C# keep it.' : ''));
-  return true;
+  return { kind: 'renamed', effects: cx.out as ApiEffect[] };
 }
 
-export const classStudioHandlers: Handlers = {
-  renameClass: (cx, m) => { renameClass(cx, m); },
-  editStyle: (cx, m) => { editStyle(cx, m); },
-  removeStyleClass: (cx, m) => { removeStyleClass(cx, m); },
-  moveToClass: (cx, m) => { moveToClass(cx, m); },
-  addControlClass: (cx, m) => { addControlClass(cx, m); },
-
-  /**
-   * Saves the colour a class property has as a brush resource with a Light and a Dark tone in App.axaml, and points the
-   * property at it with {DynamicResource Name}. The resource goes first so the rule never points at a missing key.
-   */
-  saveColorResource(cx, msg) {
-    const name = String(msg.name ?? '').trim();
-    if (!/^[A-Za-z_][\w]*$/.test(name)) { cx.toast('Use a name of letters and digits, such as PrimaryBackground.'); return; }
-    const light = String(msg.light ?? '').trim();
-    const dark = String(msg.dark ?? '').trim();
-    if (!addResources(cx, { kind: 'brush', items: [{ name, value: light, theme: 'Light' }, { name, value: dark, theme: 'Dark' }] })) return;
-    editStyle(cx, { source: msg.source, selector: msg.selector, property: msg.property, value: '{DynamicResource ' + name + '}' });
-  },
-};

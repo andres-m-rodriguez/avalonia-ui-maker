@@ -2,7 +2,7 @@
   "name": "avalonia-ui-maker",
   "displayName": "Avalonia UI Maker",
   "description": "Visual drag-and-drop designer for Avalonia AXAML in VS Code: toolbox, property grid, events, IntelliSense, and build/run/debug/release buttons.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "local",
   "license": "MIT",
   "repository": {

@@ -39,6 +39,8 @@ export interface UiToHost {
   setGradient: { paths: string[]; prop: string; xml: string };
   /** The columns or rows of a Grid with their sizes and limits; a limit makes the host write definition elements. */
   setGridTracks: { path: string; prop: 'ColumnDefinitions' | 'RowDefinitions'; tracks: { size: string; min?: string; max?: string }[] };
+  /** Binds an element's DataContext to a member of the data around it and sets its x:DataType; no member clears both. */
+  setDataContext: { path: string; member?: string };
   setDesignData: { path: string; itemType: string; values: Record<string, unknown> };
   setItemType: { path: string; itemType: string };
   setStateStyle: { path: string; state: string; property: string; value: string };
@@ -63,6 +65,8 @@ export interface UiToHost {
     transitions?: { property: string; ms?: number; easing?: string }[];
     animation?: { preset: string; ms?: number; iter?: number } | null;
   };
+  /** Puts the setters of a rule in this order of property names; setters not named keep their order after them. */
+  reorderStyle: { source?: string; selector: string; order: string[] };
   addControlClass: { name: string; base: string; events?: string[]; folder?: string };
   removeStyleClass: { base: string; sources?: string[]; confirm?: boolean };
   /** Renames a style class of a control type ('' for a bare class) and the controls that have it. Without `to` the host asks. */
@@ -133,6 +137,8 @@ export interface UiToHost {
   openTemplate: { path: string };
   openClassFile: { file: string };
   openCode: {};
+  /** Opens the AXAML with the cursor on the element at path. */
+  goToCode: { path: string };
 }
 
 /** The document message: the open file as a tree, with what the UI needs around it. */
@@ -184,13 +190,13 @@ export type HostMessageOf<K extends HostMessageType> = { type: K } & HostToUi[K]
 
 /** Every message type, at run time. TypeScript keeps these lists complete: a missing or extra name fails to compile. */
 const UI_NAMES = {
-  ready: 1, selection: 1, undo: 1, redo: 1, ops: 1, setSizeProps: 1, setGradient: 1, setGridTracks: 1, setDesignData: 1, setItemType: 1, setStateStyle: 1,
-  wireEvent: 1, copy: 1, paste: 1, pickImage: 1, importFont: 1, retypeTemplate: 1, editStyle: 1, addControlClass: 1, removeStyleClass: 1,
+  ready: 1, selection: 1, undo: 1, redo: 1, ops: 1, setSizeProps: 1, setGradient: 1, setGridTracks: 1, setDataContext: 1, setDesignData: 1, setItemType: 1, setStateStyle: 1,
+  wireEvent: 1, copy: 1, paste: 1, pickImage: 1, importFont: 1, retypeTemplate: 1, editStyle: 1, reorderStyle: 1, addControlClass: 1, removeStyleClass: 1,
   moveToClass: 1, renameClass: 1, addResource: 1, addResources: 1, saveColorResource: 1, setBrushTone: 1, setResourceValue: 1, deleteResource: 1, renameResource: 1,
   fillWithEnum: 1, shareListItems: 1, useListResource: 1, renameMember: 1, removeMember: 1, addProperty: 1, addStyledProperty: 1,
   addAttachedProperty: 1, exposeProperty: 1, addCommand: 1, loadFormModels: 1, createForm: 1, createControl: 1, createModelClass: 1,
   createItemTemplate: 1, loadIcons: 1, createComponent: 1, compRecord: 1, compClass: 1, compAddState: 1, compRemoveState: 1, openPage: 1,
-  newPage: 1, duplicatePage: 1, openTemplate: 1, openClassFile: 1, openCode: 1,
+  newPage: 1, duplicatePage: 1, openTemplate: 1, openClassFile: 1, openCode: 1, goToCode: 1,
 } satisfies Record<UiMessageType, 1>;
 const HOST_NAMES = {
   init: 1, doc: 1, selectPath: 1, toast: 1, accent: 1, pages: 1, projectControls: 1, projectClasses: 1, projectFolders: 1, projectFonts: 1,

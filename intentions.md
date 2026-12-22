@@ -31,8 +31,13 @@ The shell is a pipe with VS Code features. The backend is the part the C# proces
   - `syncDocument(file, text)` gives it the editor's text of open files, like a language server; it reads the rest
     from disk.
 - Everything crossing the backend boundary is JSON and async, so the same interface works over a pipe.
-- `TsBackend` (`src/Features/Common/Backend/tsBackend.ts`) is today's backend. It joins the features' handlers:
-  each feature answers its own requests in `src/Features/<Feature>/Backend/index.ts`, through a request context
+- The protocol itself lives in `src/protocols`, one file per area like a typed API: `documents`, `state`, `designer`,
+  `styles`, `resources`, `code`, `generators`, `components`. The shell calls `api.<area>.<method>(params)`; every
+  method takes one params object that starts with the `session` and returns data or a union tagged by `kind`.
+  `common.ts` has the shared results: `Done` (with effects), `Rejected`, `NeedsConfirm` and `NeedsInput` (the shell
+  asks, then calls the same method again with the answer). `routes/` maps each message of the UI to one method call.
+- `TsBackend` (`src/Features/Common/Backend/tsBackend.ts`) is today's backend: it answers `Api` through `createTsApi`,
+  each feature building its own area in `src/Features/<Feature>/Backend/api.ts` over a request context
   (`Ctx`: read files, edit, write, toast, select, ...) that records the effects.
 
 ## Rules
@@ -114,7 +119,7 @@ share (AXAML parsing, editing, the catalog, styles, C#, bindings, the project, t
 ### Phase 4: the C# backend
 
 - A C# process implements `DesignerBackend` over stdio JSON-RPC, written by the project owner: the shell gets an
-  `RpcBackend` that sends `handle`, `snapshot` and `syncDocument` as JSON and returns the effects it answers.
+  `Api` built over `vscode-jsonrpc` (a proxy that sends `<area>.<method>` with the params), so each method of `src/protocols` is one JSON-RPC request.
 - Shared fixtures (an AXAML file, a message, the expected effects) run against both backends, so the C# one can
   replace the TypeScript one request by request (an RPC backend can fall back to `TsBackend` for the rest).
 - The shell picks the backend; the UI does not know which one answered.

@@ -9,9 +9,12 @@ import { FONT_VALUE } from '../../../axaml/fontFile';
 import { parseGradient } from '../../../axaml/gradient';
 import { AxamlNode, getAttr, localName, parseAxaml, pathFromString } from '../../../axaml/parser';
 import { RESOURCE_KINDS, ResourceSpec, addResourceToApp, addResourceToElement, removeResource, removeStyleRule, styleSelector, validateSpec } from '../../../axaml/resources';
-import { editStyle, removeStyleClass } from '../../ClassStudio/Backend';
+import { done, rejected } from '../../../protocols/common';
+import type { ApiEffect, Done, NeedsConfirm, Rejected } from '../../../protocols/common';
+import type { RenameResourceResult } from '../../../protocols/resources';
+import type { UiToHost } from '../../Common/Protocol/messages';
+import { removeStyleClass, styleEdit } from '../../ClassStudio/Backend';
 import type { Ctx } from '../../Common/Backend/context';
-import type { Handlers } from '../../Common/Backend/handlers';
 import { listFiles } from '../../Common/Project/projectFiles';
 import type { ResourceInfo } from '../../Common/Protocol/types';
 import { applyOps } from '../../Designer/Backend';
@@ -117,31 +120,31 @@ export function resourcesFor(cx: Ctx): ResourceInfo[] {
 }
 
 /** A file of the project named by a resource's source, or a toast saying it is not there. */
-function sourceFile(cx: Ctx, source: string): string | undefined {
-  const file = cx.projectFile(source);
-  if (!file) cx.toast('Cannot find ' + source + ' in the project.');
-  return file;
+/** The effects of this request so far, as a finished result. */
+const finish = (cx: Ctx): Done => done(...(cx.out as ApiEffect[]));
+
+/** A file of the project named relative to it, or a rejection saying it is missing. */
+function sourceFile(cx: Ctx, source: string): string | Rejected {
+  return cx.projectFile(source) ?? rejected('Cannot find ' + source + ' in the project.');
 }
 
-/** App.axaml of the project, or a toast saying why there is none. */
-function appFile(cx: Ctx): string | undefined {
-  if (!cx.csproj()) { cx.toast('No project found for this view.'); return undefined; }
-  const p = cx.projectFile('App.axaml');
-  if (!p) cx.toast('This project has no App.axaml to add resources to.');
-  return p;
+/** App.axaml of the project, or a rejection saying why there is none. */
+function appFile(cx: Ctx): string | Rejected {
+  if (!cx.csproj()) return rejected('No project found for this view.');
+  return cx.projectFile('App.axaml') ?? rejected('This project has no App.axaml to add resources to.');
 }
 
 /**
  * Adds a list of colours, brushes or fonts to App.axaml in one edit, for one theme or for always. A name that is taken
  * or a value that is not a colour is skipped and reported, the rest are still added.
  */
-export function addResources(cx: Ctx, msg: { kind: string; theme?: string; items: { name: string; value: string; theme?: string }[] }): boolean {
+export function addResources(cx: Ctx, msg: UiToHost['addResources']): Done | Rejected {
   const kind = msg.kind === 'color' ? 'color' : msg.kind === 'brush' ? 'brush' : msg.kind === 'font' ? 'font' : '';
   const theme = msg.theme === 'Light' || msg.theme === 'Dark' ? msg.theme : undefined;
   const items = Array.isArray(msg.items) ? msg.items.slice(0, 300) : [];
-  if (!kind || !items.length) return false;
+  if (!kind || !items.length) return done();
   const app = cx.csproj() ? cx.projectFile('App.axaml') : undefined;
-  if (!app) { cx.toast('This project has no App.axaml to add resources to.'); return false; }
+  if (!app) return rejected('This project has no App.axaml to add resources to.');
   let text = cx.text(app);
   let added = 0;
   const skipped: string[] = [];
@@ -164,30 +167,52 @@ export function addResources(cx: Ctx, msg: { kind: string; theme?: string; items
   const pairs = items.filter((i) => i?.theme === 'Light' || i?.theme === 'Dark').length;
   const noun = kind === 'brush' ? (added === 1 ? ' brush' : ' brushes') : kind === 'font' ? (added === 1 ? ' font' : ' fonts') : (added === 1 ? ' colour' : ' colours');
   cx.toast(added ? 'Added ' + added + noun + where + (pairs ? ', ' + pairs + ' of them for one theme' : '') + (skipped.length ? ', skipped ' + skipped.join(', ') : '') + '.' : 'Nothing was added' + (skipped.length ? ': skipped ' + skipped.join(', ') : '') + '.');
-  return added > 0;
+  return finish(cx);
+}
+
+/**
+ * Saves the colour a class property has as a brush resource with a Light and a Dark tone in App.axaml, and points the
+ * property at it with {DynamicResource Name}. The resource goes first so the rule never points at a missing key.
+ */
+export function saveColorResource(cx: Ctx, msg: UiToHost['saveColorResource']): Done | Rejected {
+  const name = String(msg.name ?? '').trim();
+  if (!/^[A-Za-z_][\w]*$/.test(name)) return rejected('Use a name of letters and digits, such as PrimaryBackground.');
+  const light = String(msg.light ?? '').trim();
+  const dark = String(msg.dark ?? '').trim();
+  const added = addResources(cx, { kind: 'brush', items: [{ name, value: light, theme: 'Light' }, { name, value: dark, theme: 'Dark' }] });
+  // the colours were skipped (nothing added): the toast is already in the effects, and the rule is left alone
+  if (added.kind === 'rejected') return added;
+  if (!cx.out.some((e) => e.kind === 'edit')) return finish(cx);
+  const r = styleEdit(cx, { source: msg.source, selector: msg.selector, property: msg.property, value: '{DynamicResource ' + name + '}' });
+  if (r?.message) cx.toast(r.message);
+  return finish(cx);
 }
 
 /**
  * Adds a resource (colour, brush, corner radius, thickness, number) to App.axaml, the view or one control, or sets a
  * property of a style (control or class), in the file of its rule.
  */
-export function addResource(cx: Ctx, msg: { kind: string; name: string; value: string; control?: string; property?: string; scope?: string; theme?: string; targetPath?: string; applyTo?: { paths: string[]; prop: string } | null }): boolean {
+export function addResource(cx: Ctx, msg: UiToHost['addResource']): Done | Rejected {
   const kind = String(msg.kind ?? '');
-  if (!(RESOURCE_KINDS as readonly string[]).includes(kind)) { cx.toast('Unknown resource kind "' + kind + '".'); return false; }
+  if (!(RESOURCE_KINDS as readonly string[]).includes(kind)) return rejected('Unknown resource kind "' + kind + '".');
   const spec = (kind === 'styleClass' || kind === 'styleType'
     ? { kind, control: String(msg.control ?? 'Button').trim(), cls: String(msg.name ?? '').trim(), property: String(msg.property ?? ''), value: String(msg.value ?? '') }
     : { kind, key: String(msg.name ?? '').trim(), value: String(msg.value ?? '') }) as ResourceSpec;
   if (spec.kind === 'styleClass' || spec.kind === 'styleType') {
     const problem = validateSpec(spec);
-    if (problem) { cx.toast(problem); return false; }
+    if (problem) return rejected(problem);
     // the class already has a rule somewhere in the project: the property goes on that rule, in its file
     const selector = styleSelector(spec);
     const rule = resourcesFor(cx).find((r) => r.kind === 'style' && r.key === selector && r.source);
     const source = rule?.source ?? 'App.axaml';
-    if (source === 'App.axaml' && !appFile(cx)) return false;
-    const ok = editStyle(cx, { source, selector, property: spec.property, value: spec.value });
-    if (ok) cx.toast('Set ' + spec.property + ' on ' + selector + (source === 'App.axaml' ? '' : ' in ' + source) + '.');
-    return ok;
+    if (source === 'App.axaml') {
+      const app = appFile(cx);
+      if (typeof app !== 'string') return app;
+    }
+    const r = styleEdit(cx, { source, selector, property: spec.property, value: spec.value });
+    if (r) return r.message ? rejected(r.message) : finish(cx);
+    cx.toast('Set ' + spec.property + ' on ' + selector + (source === 'App.axaml' ? '' : ' in ' + source) + '.');
+    return finish(cx);
   }
   // where the resource lives: App.axaml (the whole app), this view (<Root.Resources>) or one control
   const scope = String(msg.scope ?? 'app');
@@ -195,7 +220,7 @@ export function addResource(cx: Ctx, msg: { kind: string; name: string; value: s
   // a value for one theme variant lives in the ThemeDictionaries of App.axaml
   const theme = msg.theme === 'Light' || msg.theme === 'Dark' ? msg.theme : undefined;
   if (theme) {
-    if (scope !== 'app') { cx.toast('A Light or Dark value goes to App.axaml.'); return false; }
+    if (scope !== 'app') return rejected('A Light or Dark value goes to App.axaml.');
     spec.theme = theme;
   }
   const applyTo = msg.applyTo ?? null;
@@ -205,22 +230,22 @@ export function addResource(cx: Ctx, msg: { kind: string; name: string; value: s
   if (scope === 'page' || scope === 'control') {
     const elementPath = scope === 'page' ? [] : pathFromString(String(msg.targetPath ?? ''));
     const res = addResourceToElement(cx.text(), elementPath, spec, applyPaths.length && applyProp ? { paths: applyPaths.map(pathFromString), prop: applyProp } : undefined);
-    if (res.error !== undefined || res.text === undefined) { cx.toast(res.error ?? 'Could not add the resource.'); return false; }
+    if (res.error !== undefined || res.text === undefined) return rejected(res.error ?? 'Could not add the resource.');
     cx.replace(res.text);
     cx.refresh('resources');
     cx.toast('Added ' + key + (scope === 'page' ? ' to this page' : ' to the control') + appliedNote + '.');
-    return true;
+    return finish(cx);
   }
   const app = appFile(cx);
-  if (!app) return false;
+  if (typeof app !== 'string') return app;
   const res = addResourceToApp(cx.text(app), spec);
-  if (res.error !== undefined || res.text === undefined) { cx.toast(res.error ?? 'Could not add the resource.'); return false; }
+  if (res.error !== undefined || res.text === undefined) return rejected(res.error ?? 'Could not add the resource.');
   cx.replace(res.text, app);
   // the property edit is attributes only, so the paths the webview sent are still right
   if (applyPaths.length && /^[A-Za-z_][\w.]*$/.test(applyProp)) applyOps(cx, [{ type: 'setProps', paths: applyPaths, changes: { [applyProp]: '{DynamicResource ' + key + '}' } }]);
   cx.refresh('resources');
   cx.toast('Added ' + key + ' to App.axaml' + appliedNote + '.');
-  return true;
+  return finish(cx);
 }
 
 /**
@@ -229,17 +254,18 @@ export function addResource(cx: Ctx, msg: { kind: string; name: string; value: s
  * their own resource with that key; a resource of a view only reaches that view and its code-behind.
  * With no new name it asks for one first.
  */
-export function renameResource(cx: Ctx, msg: { key: string; source: string; to?: string }): boolean {
+export function renameResource(cx: Ctx, msg: UiToHost['renameResource']): RenameResourceResult {
   const from = String(msg.key ?? '').trim();
   const source = String(msg.source ?? '');
-  if (!from || !source || source === 'Fluent theme') { cx.toast('Only your own resources can be renamed. Make your own with another key instead.'); return false; }
+  if (!from || !source || source === 'Fluent theme') return { kind: 'notOwn', message: 'Only your own resources can be renamed. Make your own with another key instead.' };
   const csproj = cx.csproj();
-  if (!csproj) { cx.toast('No project found for this view.'); return false; }
+  if (!csproj) return { kind: 'noProject', message: 'No project found for this view.' };
   const file = cx.projectFile(source);
-  if (!file) { cx.toast(source + ' was not found.'); return false; }
+  if (!file) return { kind: 'noSource', message: source + ' was not found.' };
   const taken = resourcesFor(cx).filter((r) => r.kind !== 'style' && r.source !== 'Fluent theme').map((r) => r.key).filter((k) => k !== from);
   if (msg.to === undefined) {
-    cx.prompt({
+    return {
+      kind: 'needsInput',
       title: 'Rename ' + from,
       prompt: 'New key for ' + from + '. Every {DynamicResource ' + from + '} and {StaticResource ' + from + '} it reaches is renamed too.',
       value: from,
@@ -248,17 +274,15 @@ export function renameResource(cx: Ctx, msg: { key: string; source: string; to?:
       taken,
       takenMessage: 'is already a resource in this project.',
       field: 'to',
-      then: { type: 'renameResource', key: from, source },
-    });
-    return false;
+    };
   }
   const to = String(msg.to).trim();
-  if (to === from) return false;
-  if (!KEY_PATTERN.test(to)) { cx.toast('"' + to + '" is not a key. Use letters, digits and underscores, such as PrimaryBackground.'); return false; }
-  if (taken.includes(to)) { cx.toast(to + ' is already a resource in this project.'); return false; }
+  if (to === from) return { kind: 'unchanged' };
+  if (!KEY_PATTERN.test(to)) return { kind: 'invalidKey', message: '"' + to + '" is not a key. Use letters, digits and underscores, such as PrimaryBackground.' };
+  if (taken.includes(to)) return { kind: 'taken', message: to + ' is already a resource in this project.' };
 
   const own = renameKeyDefinitions(cx.text(file), from, to);
-  if (!own.count) { cx.toast(from + ' was not found in ' + source + '.'); return false; }
+  if (!own.count) return { kind: 'notFound', message: from + ' was not found in ' + source + '.' };
   const root = parseAxaml(cx.text(file)).root;
   const projectWide = !!root && ['ResourceDictionary', 'Styles', 'Application'].includes(localName(root.name));
   const dir = path.dirname(csproj);
@@ -289,75 +313,76 @@ export function renameResource(cx: Ctx, msg: { key: string; source: string; to?:
   cx.refresh('resources');
   const where = files.size > 1 ? ' in ' + files.size + ' files' : '';
   cx.toast('Renamed ' + from + ' to ' + to + (uses ? ' and ' + uses + (uses === 1 ? ' use' : ' uses') + where : '') + '.' + (shadowed.length ? ' ' + shadowed.join(', ') + ' keep their own ' + from + '.' : ''));
-  return true;
+  return { kind: 'renamed', effects: cx.out as ApiEffect[] };
 }
 
-export const resourceHandlers: Handlers = {
-  renameResource: (cx, m) => { renameResource(cx, m); },
-  addResource: (cx, m) => { addResource(cx, m); },
-  addResources: (cx, m) => { addResources(cx, m); },
+/** Changes the value of an existing resource (one theme of it, when theme is given), in the file that holds it. */
+export function setResourceValueIn(cx: Ctx, msg: UiToHost['setResourceValue']): Done | Rejected {
+  if (!cx.csproj()) return done();
+  const source = String(msg.source ?? 'App.axaml');
+  if (source === 'Fluent theme') return rejected('That resource is part of the Fluent theme. Make your own with the same key to change it.');
+  const file = sourceFile(cx, source);
+  if (typeof file !== 'string') return file;
+  const theme = msg.theme === 'Dark' ? 'Dark' : msg.theme === 'Light' ? 'Light' : undefined;
+  const text = cx.text(file);
+  const res = setResourceValue(text, String(msg.key ?? ''), String(msg.value ?? '').trim(), theme);
+  if (res.error !== undefined || res.text === undefined) return rejected(res.error ?? 'Could not change the value.');
+  if (res.text === text) return done();
+  cx.replace(res.text, file);
+  cx.refresh('resources');
+  return finish(cx);
+}
 
-  /** Changes the value of an existing resource (one theme of it, when theme is given), in the file that holds it. */
-  setResourceValue(cx, msg) {
-    if (!cx.csproj()) return;
-    const source = String(msg.source ?? 'App.axaml');
-    if (source === 'Fluent theme') { cx.toast('That resource is part of the Fluent theme. Make your own with the same key to change it.'); return; }
-    const file = sourceFile(cx, source);
-    if (!file) return;
-    const theme = msg.theme === 'Dark' ? 'Dark' : msg.theme === 'Light' ? 'Light' : undefined;
-    const text = cx.text(file);
-    const res = setResourceValue(text, String(msg.key ?? ''), String(msg.value ?? '').trim(), theme);
-    if (res.error !== undefined || res.text === undefined) { cx.toast(res.error ?? 'Could not change the value.'); return; }
-    if (res.text === text) return;
-    cx.replace(res.text, file);
-    cx.refresh('resources');
-  },
+/** Changes the Light or Dark colour of a brush resource, in the file that holds it. */
+export function setBrushToneIn(cx: Ctx, msg: UiToHost['setBrushTone']): Done | Rejected {
+  if (!cx.csproj()) return done();
+  const file = sourceFile(cx, String(msg.source ?? 'App.axaml'));
+  if (typeof file !== 'string') return file;
+  const text = cx.text(file);
+  const res = setBrushTone(text, String(msg.key ?? ''), msg.theme === 'Dark' ? 'Dark' : 'Light', String(msg.value ?? '').trim());
+  if (res.error !== undefined || res.text === undefined) return rejected(res.error ?? 'Could not change the colour.');
+  if (res.text === text) return done();
+  cx.replace(res.text, file);
+  cx.refresh('resources');
+  return finish(cx);
+}
 
-  /** Changes the Light or Dark colour of a brush resource, in the file that holds it. */
-  setBrushTone(cx, msg) {
-    if (!cx.csproj()) return;
-    const file = sourceFile(cx, String(msg.source ?? 'App.axaml'));
-    if (!file) return;
-    const text = cx.text(file);
-    const res = setBrushTone(text, String(msg.key ?? ''), msg.theme === 'Dark' ? 'Dark' : 'Light', String(msg.value ?? '').trim());
-    if (res.error !== undefined || res.text === undefined) { cx.toast(res.error ?? 'Could not change the colour.'); return; }
-    if (res.text === text) return;
-    cx.replace(res.text, file);
-    cx.refresh('resources');
-  },
-
-  /**
-   * Deletes a resource, a style class or a style rule from the file that holds it, after asking. The question says
-   * where the project still uses the key, since those uses stop resolving once it is gone.
-   */
-  deleteResource(cx, msg) {
-    const what = String(msg.what ?? 'resource');
-    const key = String(msg.key ?? '').trim();
-    const source = String(msg.source ?? '');
-    if (!key || !source || source === 'Fluent theme') { cx.toast('Only your own resources can be deleted.'); return; }
-    const csproj = cx.csproj();
-    if (!csproj) { cx.toast('No project found for this view.'); return; }
-    const file = cx.projectFile(source);
-    if (!file) { cx.toast(source + ' was not found.'); return; }
-    if (what === 'class') { removeStyleClass(cx, { base: key, sources: [source], confirm: true }); return; }
-    const label = what === 'style' ? 'the style ' + key : key;
-    if (!msg.confirmed) {
-      // where the key is still used: {DynamicResource Key} or {StaticResource Key} in the project's AXAML files
-      let uses = 0;
-      if (what === 'resource') {
-        const ref = new RegExp('\\{\\s*(?:Dynamic|Static)Resource\\s+(?:ResourceKey=)?' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\}', 'g');
-        for (const f of listFiles(path.dirname(csproj), (n) => n.toLowerCase().endsWith('.axaml'))) uses += (cx.read(f)?.match(ref) ?? []).length;
-      }
-      const detail = uses ? 'It is used ' + uses + (uses === 1 ? ' time' : ' times') + ' in this project. Those uses will no longer find it.' : 'This edits ' + source + '. Undo there brings it back.';
-      cx.confirm('Delete ' + label + ' from ' + source + '?', detail, 'Delete', { ...msg, type: 'deleteResource', confirmed: true });
-      return;
+/**
+ * Deletes a resource, a style class or a style rule from the file that holds it, after asking. The question says
+ * where the project still uses the key, since those uses stop resolving once it is gone.
+ */
+export function deleteResource(cx: Ctx, msg: UiToHost['deleteResource']): Done | Rejected | NeedsConfirm {
+  const what = String(msg.what ?? 'resource');
+  const key = String(msg.key ?? '').trim();
+  const source = String(msg.source ?? '');
+  if (!key || !source || source === 'Fluent theme') return rejected('Only your own resources can be deleted.');
+  const csproj = cx.csproj();
+  if (!csproj) return rejected('No project found for this view.');
+  const file = cx.projectFile(source);
+  if (!file) return rejected(source + ' was not found.');
+  if (what === 'class') {
+    // the class question is the one removeStyleClass asks; once agreed it deletes without asking again
+    const r = removeStyleClass(cx, { base: key, sources: [source], confirm: !msg.confirmed });
+    return r.kind === 'needsConfirm' ? { ...r, resend: { confirmed: true } } : r;
+  }
+  const label = what === 'style' ? 'the style ' + key : key;
+  if (!msg.confirmed) {
+    // where the key is still used: {DynamicResource Key} or {StaticResource Key} in the project's AXAML files
+    let uses = 0;
+    if (what === 'resource') {
+      const ref = new RegExp('\\{\\s*(?:Dynamic|Static)Resource\\s+(?:ResourceKey=)?' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\}', 'g');
+      for (const f of listFiles(path.dirname(csproj), (n) => n.toLowerCase().endsWith('.axaml'))) uses += (cx.read(f)?.match(ref) ?? []).length;
     }
-    const text = cx.text(file);
-    const res = what === 'style' ? removeStyleRule(text, key) : removeResource(text, key);
-    if (res.error !== undefined || res.text === undefined) { cx.toast(source + ': ' + res.error); return; }
-    if (res.text === text) { cx.toast(key + ' was not found in ' + source + '.'); return; }
-    cx.replace(res.text, file);
-    cx.refresh('resources');
-    cx.toast('Deleted ' + label + ' from ' + source + '.');
-  },
-};
+    const detail = uses ? 'It is used ' + uses + (uses === 1 ? ' time' : ' times') + ' in this project. Those uses will no longer find it.' : 'This edits ' + source + '. Undo there brings it back.';
+    return { kind: 'needsConfirm', message: 'Delete ' + label + ' from ' + source + '?', detail, button: 'Delete', resend: { confirmed: true } };
+  }
+  const text = cx.text(file);
+  const res = what === 'style' ? removeStyleRule(text, key) : removeResource(text, key);
+  if (res.error !== undefined || res.text === undefined) return rejected(source + ': ' + res.error);
+  if (res.text === text) return rejected(key + ' was not found in ' + source + '.');
+  cx.replace(res.text, file);
+  cx.refresh('resources');
+  cx.toast('Deleted ' + label + ' from ' + source + '.');
+  return finish(cx);
+}
+

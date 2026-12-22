@@ -6,11 +6,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { MemberInfo, MethodInfo, classifyType, enumValues, maskCSharp, namespaceOf, publicMethods, publicProperties, shortClassName, shortTypeName, unusedMembers } from '../../../axaml/codeBehind';
 import { ModelInfo, findModels } from '../../../axaml/formGen';
-import { AxamlNode, getAttr, localName, nodeAtPath, parseAxaml, pathFromString } from '../../../axaml/parser';
+import { AxamlNode, getAttr, localName, nodeAtPath, parseAxaml, pathFromString, pathToString } from '../../../axaml/parser';
 import { nsPrefixFor } from '../../../axaml/projectControls';
 import type { Ctx } from '../Backend/context';
 import { listFiles } from '../Project/projectFiles';
-import type { BindInfo, EnumRef } from '../Protocol/types';
+import type { BindInfo, BindScope, EnumRef } from '../Protocol/types';
 
 /** C# files that are the project's own classes (not generated code). */
 export const OWN_CS = (n: string) => /\.cs$/i.test(n) && !/\.(axaml|designer|g|g\.i)\.cs$/i.test(n);
@@ -141,9 +141,94 @@ export function bindablesForTemplate(cx: Ctx, listPath: string): BindInfo | null
   return outer ? { ...info, outer } : info;
 }
 
-/** The bindables of the session: its item template's class in a template tab, else the view's. */
+/** The bindables of the session: its item template's class in a template tab, else the view's with its inner scopes. */
 export function sessionBindables(cx: Ctx): BindInfo | null {
-  return cx.session.template ? bindablesForTemplate(cx, cx.session.template.listPath) : bindables(cx);
+  if (cx.session.template) return bindablesForTemplate(cx, cx.session.template.listPath);
+  const info = bindables(cx);
+  const root = info ? parseAxaml(cx.text()).root : null;
+  if (!info || !root) return info;
+  const scopes = bindScopes(cx, root, info);
+  return Object.keys(scopes).length ? { ...info, scopes } : info;
+}
+
+/** The member path of DataContext="{Binding SelectedTodo}" (compiled or reflection binding), or undefined. */
+export function dataContextPath(value: string | undefined): string | undefined {
+  const m = value ? /^\{\s*(?:Compiled|Reflection)?Binding\s+(?:Path=)?([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*[,}]/.exec(value) : null;
+  return m ? m[1] : undefined;
+}
+
+/** The class short name an x:DataType names: local:ListTodo, {x:Type local:ListTodo}. */
+function dataTypeClass(raw: string): string {
+  const t = raw.replace(/^\{x:Type\s+/, '').replace(/\}$/, '').trim();
+  return shortClassName(t.includes(':') ? t.slice(t.indexOf(':') + 1) : t);
+}
+
+/** Property elements whose content binds to something else (templates, sample data, resources): not walked. */
+const OTHER_DATA_HOLDER = /\.(ItemTemplate|DataTemplates|Resources|Styles|Template|ContentTemplate|DataContext|ItemContainerTheme|Theme)$/;
+const OTHER_DATA_TAG = /^(DataTemplate|TreeDataTemplate|ControlTemplate|Style|Styles|ControlTheme|ResourceDictionary)$/;
+
+/**
+ * Elements below the root that change the data their children bind to, by path. An element with an x:DataType
+ * binds to that class; one with only DataContext="{Binding Member}" binds to the member's class, as Avalonia's
+ * compiled bindings work it out. The element's own DataContext binding still reads from the data around it.
+ */
+export function bindScopes(cx: Ctx, root: AxamlNode, top: BindInfo): Record<string, BindScope> {
+  const out: Record<string, BindScope> = {};
+  const cache = new Map<string, BindInfo>();
+  const infoOf = (cls: string): BindInfo => {
+    let i = cache.get(cls);
+    if (!i) { i = bindInfoFor(cx, cls, 'x:DataType'); cache.set(cls, i); }
+    return i;
+  };
+  // the class a member path ends at, walking through the classes on the way
+  const classAt = (members: MemberInfo[], dotted: string): string | undefined => {
+    let list = members;
+    let cls: string | undefined;
+    for (const seg of dotted.split('.')) {
+      const m = list.find((x) => x.name === seg);
+      if (!m || classifyType(m.type).kind !== 'other') return undefined;
+      cls = shortTypeName(m.type);
+      if (!/^[A-Za-z_]\w*$/.test(cls)) return undefined;
+      list = infoOf(cls).members;
+    }
+    return cls;
+  };
+  const walk = (node: AxamlNode, path: number[], members: MemberInfo[]) => {
+    node.children.forEach((c, i) => {
+      const p = [...path, i];
+      if (c.name.includes('.')) {
+        if (!OTHER_DATA_HOLDER.test(c.name)) walk(c, p, members);
+        return;
+      }
+      if (OTHER_DATA_TAG.test(localName(c.name))) return;
+      const dataType = getAttr(c, 'x:DataType')?.value;
+      const context = dataContextPath(getAttr(c, 'DataContext')?.value);
+      const cls = dataType ? dataTypeClass(dataType) : context ? classAt(members, context) : undefined;
+      let next = members;
+      if (cls && /^[A-Za-z_]\w*$/.test(cls)) {
+        const info = infoOf(cls);
+        const scope: BindScope = { className: cls, source: dataType ? 'x:DataType' : 'DataContext', props: info.props, members: info.members, types: info.types, methods: info.methods };
+        if (context) scope.context = context;
+        if (dataType) scope.dataType = dataType;
+        out[pathToString(p)] = scope;
+        next = info.members;
+      }
+      walk(c, p, next);
+    });
+  };
+  walk(root, [], top.members);
+  return out;
+}
+
+/** The data an element's bindings read: its own scope (self) or the one around it, else the view's. */
+export function scopeAt(scopes: Record<string, BindScope>, top: BindInfo, path: string, self: boolean): { members: MemberInfo[] } {
+  const parts = path ? path.split('.') : [];
+  if (!self) parts.pop();
+  for (let n = parts.length; n > 0; n--) {
+    const s = scopes[parts.slice(0, n).join('.')];
+    if (s) return s;
+  }
+  return top;
 }
 
 /**
@@ -215,5 +300,15 @@ export function dataTypeKey(cx: Ctx): string {
   if (!root) return '';
   const tpl = cx.session.template;
   if (tpl) return getAttr(findTemplateNode(root, tpl.listPath) ?? root, 'x:DataType')?.value ?? '';
-  return (getAttr(root, 'x:DataType')?.value ?? '') + '|' + (getAttr(root, 'x:Class')?.value ?? '');
+  // inner scopes too: every x:DataType and DataContext in the view, with where it sits
+  const inner: string[] = [];
+  const walk = (n: AxamlNode, path: string) => n.children.forEach((c, i) => {
+    const p = path ? path + '.' + i : String(i);
+    const dt = getAttr(c, 'x:DataType')?.value;
+    const dc = getAttr(c, 'DataContext')?.value;
+    if (dt !== undefined || dc !== undefined) inner.push(p + '=' + (dt ?? '') + '~' + (dc ?? ''));
+    walk(c, p);
+  });
+  walk(root, '');
+  return (getAttr(root, 'x:DataType')?.value ?? '') + '|' + (getAttr(root, 'x:Class')?.value ?? '') + '|' + inner.join('|');
 }

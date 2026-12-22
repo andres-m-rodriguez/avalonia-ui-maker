@@ -3,6 +3,7 @@
  * members, event handlers, and the plumbing that makes a binding live. Also the project's classes, and new model
  * classes in a folder of the project.
  */
+import { cleanFolder } from '../../Common/Backend/handlers';
 import * as path from 'path';
 import { eventsFor } from '../../../axaml/catalog';
 import { addAvaloniaPropertyMember, addCommandMember, addHandlerStub, ensureUsing, findClassBody, findMethod, maskCSharp, namespaceOf, publicProperties, relayCommandSource, removeMemberFromCode, renameInBindings, renameMemberInCode, shortClassName, shortTypeName, splitTypeName, uniqueMethodName } from '../../../axaml/codeBehind';
@@ -14,7 +15,6 @@ import { makeReactive } from '../../../axaml/reactive';
 import { bindToRootName, exposeAttribute } from '../../../axaml/rootBinding';
 import { folderNamespace, folderProblem } from '../../../folders';
 import type { Ctx } from '../../Common/Backend/context';
-import { Handlers, cleanFolder } from '../../Common/Backend/handlers';
 import { OWN_CS, bindables, classNamespaceInProject, sessionBindables } from '../../Common/Bindings/bindables';
 import { listFiles } from '../../Common/Project/projectFiles';
 import { rootNamespace } from '../../Common/Project/views';
@@ -390,14 +390,3 @@ export function addModelClass(cx: Ctx, msg: { name: string; folder?: string; pro
   return true;
 }
 
-export const codeBehindHandlers: Handlers = {
-  addProperty: (cx, m) => { addProperty(cx, String(m.name ?? ''), String(m.valueType ?? '')); },
-  addStyledProperty: (cx, m) => { addAvaloniaProperty(cx, String(m.name ?? ''), String(m.valueType ?? ''), 'styled', m.twoWay !== false); },
-  addAttachedProperty: (cx, m) => { addAvaloniaProperty(cx, String(m.name ?? ''), String(m.valueType ?? ''), 'attached'); },
-  exposeProperty: (cx, m) => { exposeProperty(cx, String(m.path ?? ''), String(m.prop ?? ''), String(m.name ?? ''), String(m.valueType ?? ''), m.twoWay !== false); },
-  addCommand: (cx, m) => { addCommand(cx, String(m.name ?? '')); },
-  renameMember: (cx, m) => { renameMember(cx, String(m.from ?? ''), String(m.to ?? '')); },
-  removeMember: (cx, m) => { removeMember(cx, String(m.name ?? '')); },
-  wireEvent: (cx, m) => wireEvent(cx, String(m.path ?? ''), String(m.event ?? ''), m.handler),
-  createModelClass: (cx, m) => { addModelClass(cx, m); },
-};

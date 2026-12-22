@@ -4,7 +4,6 @@ import { TextEdit, insertChild, setAttrs } from '../../../axaml/edit';
 import { AxamlNode, getAttr, localName, nodeAtPath, parseAxaml, pathFromString } from '../../../axaml/parser';
 import { nsPrefixFor } from '../../../axaml/projectControls';
 import type { Ctx } from '../../Common/Backend/context';
-import type { Handlers } from '../../Common/Backend/handlers';
 import { expectedItemType, findTemplateNode, resolveItemDataType } from '../../Common/Bindings/bindables';
 
 /**
@@ -103,7 +102,7 @@ export function retypeTemplate(cx: Ctx, listPath: string, chosen?: string): void
 }
 
 /** Opens the tab that edits a list's ItemTemplate, or says it has none yet. */
-function openTemplate(cx: Ctx, listPath: string): void {
+export function openTemplate(cx: Ctx, listPath: string): void {
   const root = parseAxaml(cx.text()).root;
   if (!root || !findTemplateNode(root, listPath)) {
     cx.toast('This control has no ItemTemplate yet. Create one first.');
@@ -114,12 +113,3 @@ function openTemplate(cx: Ctx, listPath: string): void {
   cx.openTemplate(listPath, 'Item template: ' + name);
 }
 
-export const itemTemplateHandlers: Handlers = {
-  createItemTemplate(cx, m) {
-    createItemTemplate(cx, String(m.path ?? ''), String(m.itemType ?? ''), m.prop, m.control);
-    if (m.edit) openTemplate(cx, String(m.path ?? ''));
-  },
-  retypeTemplate: (cx, m) => retypeTemplate(cx, cx.session.template ? cx.session.template.listPath : String(m.path ?? '')),
-  setItemType: (cx, m) => retypeTemplate(cx, String(m.path ?? ''), String(m.itemType ?? '')),
-  openTemplate: (cx, m) => openTemplate(cx, String(m.path ?? '')),
-};

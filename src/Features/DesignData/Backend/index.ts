@@ -2,7 +2,6 @@
 import { TextEdit, eolOf, insertChild, setAttrs } from '../../../axaml/edit';
 import { encodeAttr, nodeAtPath, parseAxaml, pathFromString } from '../../../axaml/parser';
 import type { Ctx } from '../../Common/Backend/context';
-import type { Handlers } from '../../Common/Backend/handlers';
 import { resolveItemDataType } from '../../Common/Bindings/bindables';
 
 /** Writes (or clears, with no type) the Design.DataContext of an element. */
@@ -35,6 +34,3 @@ export function setDesignData(cx: Ctx, nodePathStr: string, itemType: string, va
   }
 }
 
-export const designDataHandlers: Handlers = {
-  setDesignData: (cx, m) => setDesignData(cx, String(m.path ?? ''), String(m.itemType ?? ''), m.values && typeof m.values === 'object' ? m.values : {}),
-};

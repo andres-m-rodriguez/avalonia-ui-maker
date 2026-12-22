@@ -8,7 +8,6 @@ import { TextEdit, eolOf, indentUnit, insertChild, removeNode, setAttrs } from '
 import { localName, nodeAtPath, parseAxaml, pathFromString } from '../../../axaml/parser';
 import type { GridTrack } from '../../../axaml/model';
 import type { Ctx } from '../../Common/Backend/context';
-import type { Handlers } from '../../Common/Backend/handlers';
 
 export type TrackProp = 'ColumnDefinitions' | 'RowDefinitions';
 
@@ -80,6 +79,3 @@ export function setGridTracks(cx: Ctx, path: string, prop: TrackProp, tracks: Gr
   return cx.edit(insertChild(cur, target, `<${name}>${eol}${lines.join(eol)}${eol}</${name}>`, 0));
 }
 
-export const gridTrackHandlers: Handlers = {
-  setGridTracks: (cx, m) => { setGridTracks(cx, String(m.path ?? ''), m.prop, cleanTracks(m.tracks)); },
-};

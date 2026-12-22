@@ -800,3 +800,77 @@ test('rows take MinHeight and MaxHeight, other attributes of a definition are ke
   assert.strictEqual(d.text(), before);
   assert.deepStrictEqual(d.toasts.slice(-3), ['The size of row 1 must be Auto, *, 2* or a number such as 120.', 'MinHeight of row 1 is larger than its MaxHeight.', 'MaxHeight of row 1 must be a number of 0 or more.']);
 });
+
+// ---------------------------------------------------------------- go to code
+test('Go to code opens the AXAML with the cursor on the element tag', async () => {
+  const { file } = project();
+  const view = '<Window xmlns="https://github.com/avaloniaui" x:Class="Demo.MainWindow">\r\n    <StackPanel>\r\n        <TextBlock Text="a" />\r\n        <Button Content="Save" />\r\n    </StackPanel>\r\n</Window>';
+  const d = designer(file, view);
+  const out = await d.send({ type: 'goToCode', path: '0.1' });
+  const open = out.find((e) => e.kind === 'openText');
+  assert.deepStrictEqual({ file: open.file, line: open.line, column: open.column }, { file, line: 3, column: 9 });
+  const top = (await d.send({ type: 'goToCode', path: '' })).find((e) => e.kind === 'openText');
+  assert.deepStrictEqual([top.line, top.column], [0, 1]);
+  const gone = await d.send({ type: 'goToCode', path: '0.9' });
+  assert.ok(!gone.some((e) => e.kind === 'openText'));
+  assert.strictEqual(d.toasts.at(-1), 'That control is no longer in the file.');
+});
+
+/** The main window with a StackPanel holding a TextBlock, whose data is the window (code-behind). */
+function contextWindow(inner = '<StackPanel>\n        <TextBlock />\n    </StackPanel>') {
+  const p = project();
+  const text = p.axaml.replace('<ListBox x:Name="list" />', '<ListBox x:Name="list" />\n    ' + inner);
+  return mainWindow(p, text);
+}
+
+test('setDataContext binds an inner element to a class property and writes its x:DataType and xmlns', async () => {
+  const { d } = contextWindow();
+  assert.ok(await d.wrote({ type: 'setDataContext', path: '1', member: 'Selected' }));
+  assert.match(d.text(), /xmlns:local="using:Demo\.Models"/);
+  assert.match(d.text(), /<StackPanel x:DataType="local:Person" DataContext="\{Binding Selected\}">/);
+  assert.deepStrictEqual(parseAxaml(d.text()).errors, [], d.text());
+  const { info } = await d.snap('bindables');
+  assert.strictEqual(info.className, 'MainWindow');
+  const sc = info.scopes['1'];
+  assert.strictEqual(sc.className, 'Person');
+  assert.strictEqual(sc.source, 'x:DataType');
+  assert.strictEqual(sc.context, 'Selected');
+  assert.deepStrictEqual(sc.members.map((m) => m.name), ['Age', 'Name']);
+  // cleared: both attributes go
+  assert.ok(await d.wrote({ type: 'setDataContext', path: '1' }));
+  assert.doesNotMatch(d.text(), /DataContext=|x:DataType="local:Person"/);
+  assert.strictEqual((await d.snap('bindables')).info.scopes, undefined);
+});
+
+test('a DataContext binding alone gives the inner element the class of the member, as compiled bindings do', async () => {
+  const { d } = contextWindow('<StackPanel DataContext="{Binding Selected}">\n        <Border><TextBlock /></Border>\n    </StackPanel>');
+  const { info } = await d.snap('bindables');
+  assert.deepStrictEqual(Object.keys(info.scopes), ['1']);
+  assert.strictEqual(info.scopes['1'].className, 'Person');
+  assert.strictEqual(info.scopes['1'].source, 'DataContext');
+  assert.strictEqual(info.scopes['1'].dataType, undefined);
+  // Add x:DataType writes the type next to the binding it already has
+  assert.ok(await d.wrote({ type: 'setDataContext', path: '1', member: 'Selected' }));
+  assert.match(d.text(), /<StackPanel DataContext="\{Binding Selected\}" x:DataType="local:Person">/);
+});
+
+test('setDataContext refuses a member that is not a class, or one the data around the element lacks', async () => {
+  const { d } = contextWindow();
+  assert.strictEqual(await d.wrote({ type: 'setDataContext', path: '1', member: 'Count' }), false);
+  assert.ok(d.toasts.some((t) => t.includes('Count is int, not a class')), d.toasts.join('|'));
+  assert.strictEqual(await d.wrote({ type: 'setDataContext', path: '1', member: 'Nope' }), false);
+  assert.ok(d.toasts.some((t) => t.includes('Nope is not a property')));
+  // inside a Person scope the window's members are not around any more
+  await d.send({ type: 'setDataContext', path: '1', member: 'Selected' });
+  assert.strictEqual(await d.wrote({ type: 'setDataContext', path: '1.0', member: 'Selected' }), false);
+});
+
+test('the bindables refresh key changes when an inner element gets a DataContext', async () => {
+  const { d } = contextWindow();
+  const backend = new TsBackend();
+  backend.syncDocument(d.session.file, d.text());
+  const before = await backend.dataTypeKey(d.session);
+  await d.send({ type: 'setDataContext', path: '1', member: 'Selected' });
+  backend.syncDocument(d.session.file, d.text());
+  assert.notStrictEqual(await backend.dataTypeKey(d.session), before);
+});

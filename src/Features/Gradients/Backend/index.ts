@@ -3,7 +3,6 @@ import { TextEdit, eolOf, indentUnit, insertChild, removeNode, setAttrs } from '
 import { gradientProblem } from '../../../axaml/gradient';
 import { localName, nodeAtPath, parseAxaml, pathFromString } from '../../../axaml/parser';
 import type { Ctx } from '../../Common/Backend/context';
-import type { Handlers } from '../../Common/Backend/handlers';
 
 /**
  * Writes a gradient brush as the property element of each control, such as <Border.Background>, replacing a value
@@ -41,6 +40,3 @@ export function setGradient(cx: Ctx, paths: string[], prop: string, xml: string)
   }
 }
 
-export const gradientHandlers: Handlers = {
-  setGradient: (cx, m) => setGradient(cx, Array.isArray(m.paths) ? m.paths.map(String) : [], String(m.prop ?? ''), String(m.xml ?? '')),
-};

@@ -3801,6 +3801,11 @@
       if (t === document.body || t === document.documentElement || (canvasWrap && canvasWrap.contains(t))) { setSpace(true); ev.preventDefault(); }
       return;
     }
+    if (ev.key === 'F12' && !mod && !ev.altKey && !ev.shiftKey) {
+      const at = selectedNodes()[0];
+      if (at) { bridge.send({ type: 'goToCode', path: at.path }); ev.preventDefault(); }
+      return;
+    }
     if (ev.key === 'Delete' || ev.key === 'Backspace') {
       if (sel.length) { sendOps([{ type: 'remove', paths: sel.map((n) => n.path) }], { selectParent: true }); ev.preventDefault(); }
     } else if (mod && ev.key.toLowerCase() === 'd') {
@@ -4081,7 +4086,8 @@
     const isRoot = n === S.tree;
     const items = [];
     items.push(...compMenuItems(n));
-    if (isRoot) items.push({ label: 'View code', hint: 'the AXAML beside the designer', run: () => bridge.send({ type: 'openCode' }) }, '-');
+    // the AXAML with the cursor on this control's tag; the root goes to its tag too
+    items.push({ label: 'Go to code', hint: 'F12', run: () => bridge.send({ type: 'goToCode', path: n.path }) }, '-');
     const sel = nodes.filter((x) => x !== S.tree);
     items.push({ label: 'Cut', hint: 'Ctrl+X', disabled: !sel.length, run: () => bridge.send({ type: 'copy', paths: sel.map((x) => x.path), cut: true }) });
     items.push({ label: 'Copy', hint: 'Ctrl+C', disabled: !sel.length, run: () => bridge.send({ type: 'copy', paths: sel.map((x) => x.path), cut: false }) });
@@ -5540,6 +5546,35 @@
     return S.tab + '|' + S.propsAlpha + '|' + S.selection.join(',') + '|' + selectedNodes().map((n) => n.tag + ':' + n.locked.join('+') + ':' + Object.keys(n.attrs).filter((k) => !SKIP_ATTR.test(k)).join('+')).join(';') + values;
   }
 
+  /**
+   * The text box (or list) the keyboard is in, inside root, as something that outlives a redraw: the row it sits in
+   * (its data-prop or data-event), which of the row's fields it is, and the caret. Null when focus is elsewhere.
+   */
+  function focusMark(root) {
+    const a = document.activeElement;
+    if (!root || !a || !root.contains(a) || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return null;
+    const row = a.closest('[data-prop], [data-event]');
+    if (!row || !root.contains(row)) return null;
+    const attr = row.dataset.prop !== undefined ? 'prop' : 'event';
+    const fields = [...row.querySelectorAll('input, textarea, select')];
+    const mark = { attr, key: row.dataset[attr], rowClass: row.className.split(/\s+/)[0], index: fields.indexOf(a), start: null, end: null };
+    try { mark.start = a.selectionStart; mark.end = a.selectionEnd; } catch { /* no caret in this field */ }
+    return mark;
+  }
+  /** Puts the keyboard back in the field focusMark remembered, in the redrawn panel, with its caret. */
+  function focusRestore(root, mark) {
+    if (!root || !mark || mark.index < 0) return;
+    const rows = [...root.querySelectorAll('[data-' + mark.attr + ']')].filter((r) => r.dataset[mark.attr] === mark.key);
+    const row = rows.find((r) => r.classList.contains(mark.rowClass)) || rows[0];
+    const f = row ? row.querySelectorAll('input, textarea, select')[mark.index] : null;
+    if (!f || f.disabled) return;
+    f.focus();
+    if (mark.start !== null && typeof f.setSelectionRange === 'function') {
+      const n = String(f.value || '').length;
+      try { f.setSelectionRange(Math.min(mark.start, n), Math.min(mark.end ?? mark.start, n)); } catch { /* no caret in this field */ }
+    }
+  }
+
   function refreshProps() {
     const host = $('#props-body');
     if (!host) return;
@@ -5553,6 +5588,9 @@
       return;
     }
     S.propsSig = sig;
+    // the same control after an edit: the box being typed in gets the keyboard back once the rows are drawn again
+    const keepFocus = S.propsFocusSel === S.selection.join(',') ? focusMark(host) : null;
+    S.propsFocusSel = S.selection.join(',');
     host.textContent = '';
     if (!nodes.length) { host.appendChild(el('div', 'empty-note', 'Select a control on the canvas.')); return; }
     const keepScroll = host.scrollTop;
@@ -5571,6 +5609,7 @@
     applyPropFilter();
     markSizeProps(nodes);
     markCompProps(nodes);
+    if (keepFocus) { focusRestore(host, keepFocus); host.scrollTop = keepScroll; }
   }
 
   /** Hides rows whose name does not contain the search text, and categories left with no rows. */
@@ -5684,7 +5723,7 @@
           input.setAttribute('aria-label', prop + ' in ' + base);
           const def = propDefFor(node.local, prop);
           if (def && def.kind === 'bool') input.setAttribute('list', 'qe-bool');
-          input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } if (e.key === 'Escape') { input.value = value || ''; input.blur(); } });
+          input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.dispatchEvent(new Event('change')); } if (e.key === 'Escape') { input.value = value || ''; input.blur(); } });
           // choices: enum values, or the brush resources, as a dropdown that still lets you type
           const choiceList = (def && (def.kind === 'enum' || def.kind === 'tristate') && def.values) ? def.values
             : resourceKindsForProp(prop).length ? (S.resources || []).filter((x) => resourceKindsForProp(prop).includes(x.kind)).map((x) => '{DynamicResource ' + x.key + '}') : null;
@@ -5703,7 +5742,7 @@
             const msg = valueProblemFor(node.local, prop, v);
             qerr.hidden = !msg; qerr.textContent = msg; input.classList.toggle('bad', !!msg);
             if (msg) return;
-            if (v !== (value || '')) onCommit(v);
+            if (v !== (value || '')) { value = v; onCommit(v); }
           });
           cell.appendChild(input);
           cell.appendChild(qerr);
@@ -5867,6 +5906,13 @@
    * New styled class: pick the control first (Button, ListBoxItem...), since that decides the states and properties
    * the class can have; then name the class, or style every control of that type. Then the class editor opens.
    */
+  /** True when VS Code shows a dark theme (dark or dark high contrast), whatever the canvas theme is. */
+  function editorIsDark() {
+    const b = document.body.classList;
+    if (b.contains('vscode-light') || b.contains('vscode-high-contrast-light')) return false;
+    if (b.contains('vscode-dark') || b.contains('vscode-high-contrast')) return true;
+    return S.theme === 'dark';
+  }
   function openNewClassDialog(opts) {
     closeResourceDialog();
     closeClassDialog(true);
@@ -5929,13 +5975,17 @@
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(st.name.trim())) return 'Use letters, digits and underscores, starting with a letter, such as primary.';
       return '';
     };
-    // each control drawn once, in the canvas theme, and reused as the search narrows the gallery
+    // each control drawn once and reused as the search narrows the gallery: the same drawing as its toolbox tile,
+    // or, for a control the toolbox has no drawing of, the control itself in the canvas theme
     const thumbs = new Map();
     const galleryThumb = (t) => {
       if (thumbs.has(t)) return thumbs.get(t);
-      const box = el('span', 'nc-thumb ' + (S.theme === 'dark' ? 'theme-pane-dark' : 'theme-pane-light'));
+      const drawn = !!(window.TOOL_PREVIEWS || {})[t];
+      // the card follows the editor's theme (VS Code dark or light): its background, and the drawing in its colors
+      const box = el('span', 'nc-thumb ' + (editorIsDark() ? 'theme-pane-dark' : 'theme-pane-light') + (drawn ? ' nc-thumb-tool' : ''));
       box.setAttribute('aria-hidden', 'true');
-      try { box.appendChild(previewControl(t, null, 'normal')); } catch { box.appendChild(el('span', 'nc-thumb-none', t)); }
+      if (drawn) box.appendChild(toolPreview(t, false));
+      else { try { box.appendChild(previewControl(t, null, 'normal')); } catch { box.appendChild(el('span', 'nc-thumb-none', t)); } }
       thumbs.set(t, box);
       return box;
     };
@@ -7007,11 +7057,17 @@
         pick.setAttribute('aria-label', 'Use a resource');
         const o0 = el('option', '', 'Resource'); o0.value = ''; pick.appendChild(o0);
         for (const r of opts) { const o = el('option', '', r.key); o.value = r.key; pick.appendChild(o); }
+        // the list shows the resource the value points at, and "Resource" for anything else
+        const showPicked = () => {
+          const m = /^\{\s*(?:Dynamic|Static)Resource\s+(?:ResourceKey=)?([^}\s]+)\s*\}$/.exec(inp.value.trim());
+          pick.value = m && opts.some((r) => r.key === m[1]) ? m[1] : '';
+        };
+        showPicked();
+        inp.addEventListener('input', showPicked);
         pick.addEventListener('change', () => {
           if (!pick.value) return;
           inp.value = '{DynamicResource ' + pick.value + '}';
           inp.dispatchEvent(new Event('input'));
-          pick.value = '';
           if (onCommit.onChange) onCommit(inp.value);
           else inp.focus();
         });
@@ -7376,6 +7432,55 @@
         const open = isColor && d.colorOpen === st.property;
         const row = el('div', 'pr style-set' + (open ? ' on' : ''));
         const line = el('div', 'cs-pr-line');
+        // the order of the setters is the order in the file: drag the grip, or Alt+Up / Alt+Down on it
+        if (rule && !q) {
+          const names = setters.map((s) => s.property);
+          const grip = csBtn('cs-grip class-grip', '\u2807', 'Drag to change the order, or press Alt+Up or Alt+Down');
+          grip.setAttribute('aria-label', 'Move ' + st.property + '. Alt+Up or Alt+Down changes its order in ' + selector);
+          grip.dataset.focusKey = 'grip:' + st.property;
+          grip.draggable = true;
+          const moveTo = (from, to) => {
+            const next = names.slice();
+            next.splice(to, 0, next.splice(from, 1)[0]);
+            if (next.every((n, i) => n === names[i])) return;
+            send({ type: 'reorderStyle', source: rule.source, selector, order: next }, st.property + ' moved ' + (to < from ? 'up' : 'down') + ' in ' + stateLabel(tab));
+          };
+          const clearMarks = () => dlg.querySelectorAll('.style-set.drop-before, .style-set.drop-after').forEach((r) => r.classList.remove('drop-before', 'drop-after'));
+          grip.addEventListener('dragstart', (ev) => {
+            d.dragProp = st.property;
+            row.classList.add('dragging');
+            if (ev.dataTransfer) { ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', st.property); if (ev.dataTransfer.setDragImage) ev.dataTransfer.setDragImage(row, 8, 8); }
+          });
+          grip.addEventListener('dragend', () => { d.dragProp = null; row.classList.remove('dragging'); clearMarks(); });
+          const after = (ev) => { const r = row.getBoundingClientRect(); return ev.clientY > r.top + r.height / 2; };
+          row.addEventListener('dragover', (ev) => {
+            if (!d.dragProp || d.dragProp === st.property) return;
+            ev.preventDefault();
+            if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+            clearMarks();
+            row.classList.add(after(ev) ? 'drop-after' : 'drop-before');
+          });
+          row.addEventListener('dragleave', (ev) => { if (!row.contains(ev.relatedTarget)) row.classList.remove('drop-before', 'drop-after'); });
+          row.addEventListener('drop', (ev) => {
+            const from = names.indexOf(d.dragProp);
+            d.dragProp = null;
+            clearMarks();
+            if (from < 0) return;
+            ev.preventDefault();
+            const at = names.indexOf(st.property);
+            // the index in the list once the dragged row is taken out
+            const to = (after(ev) ? at + 1 : at) - (from < at ? 1 : 0);
+            moveTo(from, to);
+          });
+          grip.addEventListener('keydown', (e) => {
+            if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+            e.preventDefault();
+            const i = names.indexOf(st.property);
+            const j = e.key === 'ArrowUp' ? i - 1 : i + 1;
+            if (j >= 0 && j < names.length) moveTo(i, j);
+          });
+          line.appendChild(grip);
+        }
         const nm = csBtn('cs-pr-name style-prop', st.property);
         nm.setAttribute('aria-expanded', open ? 'true' : 'false');
         if (isColor) { nm.title = 'Edit the color, or make it light and dark'; nm.addEventListener('click', () => { d.colorOpen = open ? null : st.property; d.draft = null; drawClassDialog(); }); }
@@ -7779,10 +7884,12 @@
           if (!re.test(v) || (key === 'size' && !v)) { toast(msg); inp.value = t[key] || ''; return; }
           const next = Object.assign({}, t, { [key]: v || undefined });
           if (next.min && next.max && Number(next.min) > Number(next.max)) { toast('Min' + dim + ' of ' + what + ' ' + (i + 1) + ' is larger than its Max' + dim + '.'); inp.value = t[key] || ''; return; }
-          t[key] = key === 'size' && /^auto$/i.test(v) ? 'Auto' : v || undefined;
+          const nv = key === 'size' && /^auto$/i.test(v) ? 'Auto' : v || undefined;
+          if ((nv || '') === (t[key] || '')) return;
+          t[key] = nv;
           send();
         });
-        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } if (e.key === 'Escape') { inp.value = t[key] || ''; inp.blur(); } });
+        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.dispatchEvent(new Event('change')); } if (e.key === 'Escape') { inp.value = t[key] || ''; inp.blur(); } });
         r.appendChild(inp);
       };
       field('size', '*', SIZE_RE, 'A size is Auto, *, 2* or a number such as 120.');
@@ -7832,7 +7939,7 @@
       bridge.send({ type: 'setGridTracks', path: node.path, prop, tracks });
     };
     inp.addEventListener('change', commit);
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } if (e.key === 'Escape') { inp.value = tracksText(node, prop); inp.blur(); } });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') { inp.value = tracksText(node, prop); inp.blur(); } });
     box.appendChild(inp);
     const limited = ((node.tracks && node.tracks[prop]) || []).filter((t) => t.min || t.max).length;
     if (limited) box.appendChild(el('div', 'gt-note', limited + (limited === 1 ? (isRow ? ' row has' : ' column has') : (isRow ? ' rows have' : ' columns have')) + ' a Min or Max, kept by position. Switch to List to change them.'));
@@ -7878,10 +7985,11 @@
     // after a change the node comes back new: the list is drawn again from it, unless a box in it is being typed in
     row.refreshTracks = (force, fresh) => {
       if (fresh) node = fresh;
-      if (!force && body && body.contains(document.activeElement)) return;
+      const mark = focusMark(row);
       const has = node.tracks && node.tracks[p.name] && node.tracks[p.name].length;
       label.classList.toggle('is-set', !!has);
       draw();
+      if (mark && !force) focusRestore(row, mark);
     };
     row.appendChild(label);
     row.appendChild(cell);
@@ -8296,8 +8404,13 @@
     const m = document.querySelector('.cm-pop');
     if (m && !m.contains(e.target) && !(cmAnchor && cmAnchor.contains(e.target))) closeColorMenu();
   }
-  /** The CSS a resource shows as, in the canvas theme. */
+  /**
+   * The CSS a resource's swatch shows: a resource with a light and a dark tone is split corner to corner, light
+   * top left and dark bottom right; any other the color it has in the canvas theme.
+   */
   function resourceCss(r) {
+    const tones = themeTones(r);
+    if (tones && !/gradient\(/.test(tones.light + tones.dark)) return 'linear-gradient(135deg, ' + tones.light + ' 50%, ' + tones.dark + ' 50%)';
     const tv = themedRes(r);
     return tv && tv.gradient ? gradientCss(tv.gradient) : colorToCss(tv ? tv.value : null);
   }
@@ -9105,16 +9218,72 @@
     return { path: b.path, args };
   }
 
+  /**
+   * The data an element's bindings read: the scope of the nearest element at or above it (self) or above it (not
+   * self) that has an x:DataType or a DataContext binding to a class, else the view's. Template tabs have one data.
+   */
+  function scopeAt(path, self) {
+    const bs = S.bindables;
+    if (!bs || S.template || !bs.scopes || typeof path !== 'string') return bs;
+    const parts = path ? path.split('.') : [];
+    if (!self) parts.pop();
+    for (let n = parts.length; n > 0; n--) {
+      const sc = bs.scopes[parts.slice(0, n).join('.')];
+      if (sc) return Object.assign({ ownClass: false, unused: [] }, sc);
+    }
+    return bs;
+  }
   /** Inside an ItemTemplate the item may have no members (a string, a number), so there is always a context. */
-  function bindContext() {
-    if (S.bindables) return S.bindables;
+  function bindContext(node) {
+    if (S.bindables) return node ? scopeAt(node.path, true) : S.bindables;
     return S.template ? { className: S.template.itemType || '', source: 'DataTemplate', props: [], members: [], types: {} } : null;
   }
 
   function memberFor(path) {
-    const bs = S.bindables;
+    const bs = bindContext(selectedNodes()[0]);
     if (!bs || !path) return null;
     return bs.members.find((m) => m.name === path.split('.')[0]) || null;
+  }
+
+  /**
+   * The Bindings tab's "Data context" box for an element below the root: picks a class property of the data around
+   * it, and writes DataContext="{Binding Member}" with x:DataType, so the controls inside bind to that class.
+   */
+  /** .NET types that are not classes of the project, so never a data context: Guid, DateTime, object and the like. */
+  const SYSTEM_VALUE_TYPE = /^(?:System\.)?(Guid|DateTime|DateTimeOffset|DateOnly|TimeOnly|TimeSpan|Uri|object|Object|char|Char|ICommand|Task)\??$/;
+  function dataContextForm(node) {
+    const box = el('div', 'side-form bd-context');
+    box.appendChild(el('div', 'bd-context-title', 'Data context'));
+    const around = scopeAt(node.path, false);
+    const own = S.bindables && S.bindables.scopes ? S.bindables.scopes[node.path] : null;
+    const raw = node.attrs.DataContext || '';
+    const cur = (/^\{\s*(?:Compiled|Reflection)?Binding\s+(?:Path=)?([A-Za-z_][\w.]*)\s*[,}]/.exec(raw) || [])[1] || '';
+    const sel = el('select', 'bd-path bd-context-pick');
+    sel.setAttribute('aria-label', 'Data context of ' + node.local);
+    const none = el('option', '', 'Same as around it (' + ((around && around.className) || 'none') + ')');
+    none.value = '';
+    sel.appendChild(none);
+    const classes = ((around && around.members) || []).filter((m) => m.kind === 'other' && !SYSTEM_VALUE_TYPE.test(m.type));
+    classes.forEach((m) => { const o = el('option', '', m.name + '  (' + m.type + ')'); o.value = m.name; sel.appendChild(o); });
+    if (raw && !classes.some((m) => m.name === cur)) {
+      const o = el('option', '', raw); o.value = '\u0000'; o.disabled = true; sel.appendChild(o);
+    }
+    sel.value = raw ? (classes.some((m) => m.name === cur) ? cur : '\u0000') : '';
+    sel.addEventListener('change', () => bridge.send({ type: 'setDataContext', path: node.path, member: sel.value === '\u0000' ? undefined : sel.value || undefined }));
+    box.appendChild(sel);
+    const note = (t) => box.appendChild(el('div', 'bd-note', t));
+    if (own) note('Controls inside bind to ' + own.className + (own.context ? ', the ' + own.context + ' of ' + ((around && around.className) || 'the view') : '') + '.');
+    else if (!classes.length) note('No property of ' + ((around && around.className) || 'the data') + ' is a class, so there is nothing to narrow to.');
+    if (own && own.source === 'DataContext' && classes.some((m) => m.name === cur)) {
+      const row = el('div', 'bd-context-fix');
+      row.appendChild(el('div', 'bd-note', 'No x:DataType here. Avalonia works ' + own.className + ' out from the binding; writing it keeps it clear.'));
+      const add = el('button', 'pg-btn', 'Add x:DataType');
+      add.type = 'button';
+      add.addEventListener('click', () => bridge.send({ type: 'setDataContext', path: node.path, member: cur }));
+      row.appendChild(add);
+      box.appendChild(row);
+    } else if (raw && !own) note('DataContext is ' + raw + ', which the designer cannot follow.');
+    return box;
   }
 
   /** Property definitions shown in the Binding tab: the catalog props plus the data properties lists need. */
@@ -9378,15 +9547,19 @@
     if (nodes.length === 1 && !S.template) host.appendChild(designDataForm(nodes[0]));
   }
   function buildBindingRows(host, nodes) {
-    const bs = bindContext();
+    // an element below the root can narrow its data to a class property of the data around it
+    const ctxBox = nodes.length === 1 && nodes[0].path !== '' && !S.template && S.bindables && !dataItemType(nodes[0]);
+    if (ctxBox) host.appendChild(dataContextForm(nodes[0]));
+    const bs = bindContext(nodes[0]);
     if (!bs || (!bs.members.length && !S.template)) {
       // a list can still get an item template to design before there is any data
       if (nodes.length === 1 && LIST_CONTROLS.has(nodes[0].local) && !S.template) host.appendChild(itemsTools(nodes[0]));
       host.appendChild(el('div', 'empty-note', 'No data properties found. Set x:DataType on the root element, or add properties in the Code-behind panel (left side).'));
       return;
     }
-    host.appendChild(el('div', 'bd-source', S.template && !bs.members.length ? `Data: ${bs.className || 'the item'}, bind to . to show the item itself` : `Data: ${bs.className} (${bs.source}), ${bs.members.length} properties`));
-    const props = bindingProps(nodes);
+    const from = bs.source === 'DataContext' || (bs.context && bs.source === 'x:DataType') ? 'DataContext ' + bs.context : bs.source;
+    host.appendChild(el('div', 'bd-source', S.template && !bs.members.length ? `Data: ${bs.className || 'the item'}, bind to . to show the item itself` : `Data: ${bs.className} (${from}), ${bs.members.length} properties`));
+    const props = bindingProps(nodes).filter((p) => !(ctxBox && p.name === 'DataContext'));
     const locked = new Set(nodes.flatMap((n) => n.locked));
     const isBound = (p) => { const v = valueOf(nodes, p.name); return !v.mixed && typeof v.value === 'string' && /^\{/.test(v.value); };
     const groups = new Map();
@@ -9425,7 +9598,7 @@
     const blank = el('option', '', v.mixed ? '(mixed)' : 'No binding'); blank.value = '';
     path.appendChild(blank);
     const wanted = COMPAT[p.kind];
-    const ctx = bindContext();
+    const ctx = bindContext(nodes[0]);
     const fits = ctx.members.filter((m) => !wanted || wanted.includes(m.kind));
     const rest = ctx.members.filter((m) => wanted && !wanted.includes(m.kind));
     if (S.template) {
@@ -11413,13 +11586,13 @@
     ['corner', 'Corner radius', 'Rounded corners, such as 8'],
     ['thickness', 'Thickness', 'Padding, Margin or BorderThickness, such as 16,8'],
     ['number', 'Number', 'A size such as a FontSize'],
-    ['styleClass', 'Style class', 'A property for every control with a class'],
-    ['styleType', 'Control style', 'A property for every control of a type'],
+    // one tile for styles: its next step makes a class, or styles every control of the type with its checkbox
+    ['styleClass', 'Style class', 'A property for every control with a class, or for every control of a type'],
   ];
   /** One line under each kind in the new resource gallery. */
   const KIND_SHORT = {
     brushes: 'Fills, one or many', colours: 'Colors to build on', fonts: 'Families to reuse', gradient: 'Colors that blend',
-    corner: 'Rounded corners', thickness: 'Padding and margins', number: 'A size, such as 16', styleClass: 'For controls with a class', styleType: 'For every control of a type',
+    corner: 'Rounded corners', thickness: 'Padding and margins', number: 'A size, such as 16', styleClass: 'For controls with a class',
   };
   /** A small picture of what a kind of resource is, for its card in the gallery. */
   function kindArt(id) {
@@ -11434,7 +11607,6 @@
     else if (id === 'thickness') { const o = add('rk-pad'); o.appendChild(el('span', 'rk-pad-in')); }
     else if (id === 'number') { add('rk-num', '16'); add('rk-ruler'); }
     else if (id === 'styleClass') { add('rk-btn', 'Button'); add('rk-tag', '.primary'); }
-    else if (id === 'styleType') { add('rk-btn sm', 'OK'); add('rk-btn sm', 'Save'); add('rk-btn sm', 'Send'); }
     return a;
   }
   /** The resource kind a property's value makes. */

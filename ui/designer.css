@@ -1371,6 +1371,12 @@ body.size-editing #canvas-wrap { box-shadow: inset 0 0 0 2px var(--ui-accent); }
 .pr { background: var(--w-sunken); border: 1px solid var(--w-line); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 9px; }
 .class-studio .pr.on { border-color: var(--ui-accent); }
 .cs-pr-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cs-grip { background: none; border: 0; color: #7d7d7d; cursor: grab; font-size: 14px; line-height: 1; padding: 0 2px; flex: none; border-radius: 3px; }
+.cs-grip:hover { color: #fff; }
+.cs-grip:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; color: #fff; }
+.class-studio .style-set.dragging { opacity: 0.5; }
+.class-studio .style-set.drop-before { box-shadow: 0 -2px 0 var(--ui-accent); }
+.class-studio .style-set.drop-after { box-shadow: 0 2px 0 var(--ui-accent); }
 .cs-pr-name { background: none; border: 0; color: #fff; font-size: 13px; text-align: left; padding: 0; flex: 0 1 auto; }
 .cs-pr-kind { color: #7d7d7d; font-size: 11.5px; flex: 1; min-width: 0; }
 .cs-grow { flex: 1; min-width: 0; color: #fff; font-size: 13px; }
@@ -2474,3 +2480,20 @@ select:not([multiple]):not([size]):hover, .cm-trigger:hover, .cm-trigger:focus-v
 #props-body, #props-desc { scrollbar-width: none; }
 #props-body::-webkit-scrollbar, #props-desc::-webkit-scrollbar { display: none; width: 0; height: 0; }
 #props-desc { flex: none; height: 96px; min-height: 0; max-height: none; box-sizing: border-box; }
+
+/* ---- New styled class: the cards show the same drawing as the control's toolbox tile, larger */
+.nc-thumb.nc-thumb-tool { color: var(--c-fg); }
+.nc-thumb-tool .tb-prev { width: 100%; height: 100%; border-radius: 0; background: transparent; color: var(--c-fg); }
+.nc-thumb-tool .tb-prev .s { fill: var(--c-input); }
+.nc-thumb-tool .tb-prev .l { fill: var(--c-border); }
+.nc-thumb-tool .tb-prev .m { fill: var(--c-muted); }
+.nc-thumb-tool .tb-prev .k { fill: var(--c-bg); }
+.nc-thumb-tool .tb-prev .ls { stroke: var(--c-border); }
+.nc-thumb-tool .tb-prev .ms { stroke: var(--c-muted); }
+.nc-thumb-tool .tb-prev svg { width: 126px; height: 70px; }
+
+/* Bindings tab: the data context of an element below the root */
+.bd-context { margin: 6px 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.bd-context-title { font-weight: 600; font-size: 12px; }
+.bd-context .bd-path { width: 100%; }
+.bd-context-fix { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }

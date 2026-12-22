@@ -53,6 +53,26 @@ export interface BindInfo {
    * $parent[local:TodoList], so an item's Delete button can call the page's RemoveTask(task).
    */
   outer?: { className: string; path: string; members: MemberInfo[]; methods: MethodInfo[] };
+  /**
+   * Elements below the root whose data is another class, by path: one with an x:DataType, or with
+   * DataContext="{Binding Member}" whose member is a class. Bindings inside such an element read from that class.
+   */
+  scopes?: Record<string, BindScope>;
+}
+
+/** The data an element and its children bind to, when it is not the view's. */
+export interface BindScope {
+  className: string;
+  /** 'x:DataType' when the element names the class, 'DataContext' when it is worked out from the binding only. */
+  source: 'x:DataType' | 'DataContext';
+  props: string[];
+  members: MemberInfo[];
+  types: Record<string, { ns: string; members: MemberInfo[] }>;
+  methods?: MethodInfo[];
+  /** The member path of the element's DataContext binding, such as SelectedTodo. */
+  context?: string;
+  /** The element's x:DataType as written, such as local:ListTodo. */
+  dataType?: string;
 }
 
 /** A class the items of a list are (its ItemTemplate's x:DataType), with what the designer needs to write one in XAML. */

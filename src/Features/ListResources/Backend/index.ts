@@ -6,7 +6,9 @@ import { enumValues, shortTypeName } from '../../../axaml/codeBehind';
 import { fillWithEnum, listResources, shareListItems, useListResource } from '../../../axaml/listResource';
 import { AxamlNode, getAttr, localName, parseAxaml } from '../../../axaml/parser';
 import type { Ctx } from '../../Common/Backend/context';
-import type { Handlers } from '../../Common/Backend/handlers';
+import { done, rejected } from '../../../protocols/common';
+import type { ApiEffect, Done, NeedsInput, Rejected } from '../../../protocols/common';
+import type { UiToHost } from '../../Common/Protocol/messages';
 import { bindInfoFor, classNamespaceInProject, projectEnums } from '../../Common/Bindings/bindables';
 import type { HostToUi } from '../../Common/Protocol/messages';
 import type { ListItemType } from '../../Common/Protocol/types';
@@ -54,47 +56,50 @@ export function listItemTypesMessage(cx: Ctx): HostToUi['listItemTypes'] {
   return { items: tpl ? [] : listItemTypes(cx), lists: tpl ? [] : listResources(cx.text()), enums: projectEnums(cx) };
 }
 
-export const listResourceHandlers: Handlers = {
-  fillWithEnum(cx, msg) {
-    const e = projectEnums(cx).find((x) => x.name === msg.name);
-    const r = e ? fillWithEnum(cx.text(), String(msg.path ?? ''), e, msg.bind ? String(msg.bind) : undefined) : { text: undefined, error: 'Could not find the enum ' + String(msg.name) + ' in the project.' };
-    if (r.text === undefined) cx.toast(r.error ?? 'Could not add the values.');
-    else cx.replace(r.text);
-  },
+/** Fills a list with the values of a project enum. */
+export function fillListWithEnum(cx: Ctx, msg: UiToHost['fillWithEnum']): Done | Rejected {
+  const e = projectEnums(cx).find((x) => x.name === msg.name);
+  const r = e ? fillWithEnum(cx.text(), String(msg.path ?? ''), e, msg.bind ? String(msg.bind) : undefined) : { text: undefined, error: 'Could not find the enum ' + String(msg.name) + ' in the project.' };
+  if (r.text === undefined) return rejected(r.error ?? 'Could not add the values.');
+  cx.replace(r.text);
+  return done(...(cx.out as ApiEffect[]));
+}
 
-  useListResource(cx, msg) {
-    const r = useListResource(cx.text(), String(msg.path ?? ''), String(msg.key ?? ''));
-    if (r.text === undefined) cx.toast(r.error ?? 'Could not use that resource.');
-    else cx.replace(r.text);
-  },
+/** Points a list at a list resource of the view. */
+export function useListResourceIn(cx: Ctx, msg: UiToHost['useListResource']): Done | Rejected {
+  const r = useListResource(cx.text(), String(msg.path ?? ''), String(msg.key ?? ''));
+  if (r.text === undefined) return rejected(r.error ?? 'Could not use that resource.');
+  cx.replace(r.text);
+  return done(...(cx.out as ApiEffect[]));
+}
 
-  /** Asks for a key, then moves the items written in the list into a list resource of the view that the list shows. */
-  shareListItems(cx, msg) {
-    const text = cx.text();
-    const listPath = String(msg.path ?? '');
-    if (msg.key === undefined) {
-      const taken = new Set(listResources(text).map((r) => r.key));
-      let suggestion = 'Items';
-      const m = /x:DataType="[\w]+:([A-Za-z_]\w*)"/.exec(text);
-      if (m) suggestion = m[1] + 's';
-      for (let i = 2; taken.has(suggestion) || new RegExp('x:Key="' + suggestion + '"').test(text); i++) suggestion = suggestion.replace(/\d*$/, '') + i;
-      const keys = [...text.matchAll(/x:Key="([^"]*)"/g)].map((k) => k[1]);
-      cx.prompt({
-        title: 'Share the items of this list',
-        prompt: 'Key of the list resource. Other lists can then show the same items with ItemsSource="{StaticResource key}".',
-        value: suggestion,
-        pattern: '^[A-Za-z_]\\w*$',
-        patternMessage: 'Use letters and digits, such as TodoItems.',
-        taken: keys,
-        takenMessage: 'is already a resource in this file.',
-        field: 'key',
-        then: { type: 'shareListItems', path: listPath },
-      });
-      return;
-    }
-    if (!msg.key) return;
-    const r = shareListItems(text, listPath, msg.key);
-    if (r.text === undefined) { cx.toast(r.error ?? 'Could not share the items.'); return; }
-    cx.replace(r.text);
-  },
-};
+/** Asks for a key, then moves the items written in the list into a list resource of the view that the list shows. */
+export function shareItems(cx: Ctx, msg: UiToHost['shareListItems']): Done | Rejected | NeedsInput {
+  const text = cx.text();
+  const listPath = String(msg.path ?? '');
+  if (msg.key === undefined) {
+    const taken = new Set(listResources(text).map((r) => r.key));
+    let suggestion = 'Items';
+    const m = /x:DataType="[\w]+:([A-Za-z_]\w*)"/.exec(text);
+    if (m) suggestion = m[1] + 's';
+    for (let i = 2; taken.has(suggestion) || new RegExp('x:Key="' + suggestion + '"').test(text); i++) suggestion = suggestion.replace(/\d*$/, '') + i;
+    const keys = [...text.matchAll(/x:Key="([^"]*)"/g)].map((k) => k[1]);
+    return {
+      kind: 'needsInput',
+      title: 'Share the items of this list',
+      prompt: 'Key of the list resource. Other lists can then show the same items with ItemsSource="{StaticResource key}".',
+      value: suggestion,
+      pattern: '^[A-Za-z_]\\w*$',
+      patternMessage: 'Use letters and digits, such as TodoItems.',
+      taken: keys,
+      takenMessage: 'is already a resource in this file.',
+      field: 'key',
+    };
+  }
+  if (!msg.key) return done();
+  const r = shareListItems(text, listPath, msg.key);
+  if (r.text === undefined) return rejected(r.error ?? 'Could not share the items.');
+  cx.replace(r.text);
+  return done(...(cx.out as ApiEffect[]));
+}
+
